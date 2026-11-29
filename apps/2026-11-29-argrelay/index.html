@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ArgRelay | printf 引数の移植</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f3;color:#172d32;font:15px/1.65 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 48px}header{background:#173c43;color:white;border-radius:18px;padding:24px;margin-bottom:16px}h1{margin:0;font-size:32px;letter-spacing:-1px}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0}small{color:#51676a}header small{color:#bad7d6}.card{background:white;border:1px solid #d6e1de;border-radius:14px;padding:18px;margin:14px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-weight:650}textarea,select{width:100%;border:1px solid #aebfbd;border-radius:8px;padding:10px;color:inherit;background:white;font:inherit}textarea{min-height:90px;resize:vertical;font-family:monospace}button{border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:650;background:#136d62;color:white;cursor:pointer}button.alt{background:#e3eeeb;color:#173c43}button:disabled{opacity:.45;cursor:not-allowed}button,select{margin:5px 0}button:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #d38e38;outline-offset:2px}.maprow{border-top:1px solid #e1e8e6;padding:10px 0;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eaf3ef;padding:16px;border-radius:9px;min-height:55px}#status{font-weight:650;overflow-wrap:anywhere}.bad{color:#a13f23}.ok{color:#136d62}@media(max-width:600px){.grid{grid-template-columns:1fr}header{padding:18px}h1{font-size:27px}}
+</style><main><header><small>LOCALIZATION WORKBENCH / 01</small><h1>ArgRelay</h1><p>翻訳で語順が変わっても、printf の引数の意味を保つ。</p><small>端末内処理 · POSIX 位置指定 · アカウント不要</small></header>
+<section class="card"><h2>01 / 原文と翻訳草稿</h2><p>番号なしの書式を入力。翻訳側の各指定子を原文の指定子へ手動で結び付けます。</p><div class="grid"><label>原文 / Source<textarea id="src"></textarea></label><label>翻訳草稿 / Draft<textarea id="dst"></textarea></label></div><button id="parse">引数を解析</button> <button id="example" class="alt">サンプル</button><p><small>対応: d i u o x X f e g c s、整数長 h hh l ll、幅・精度の *、%%。番号付き入力・%n・その他は拒否。秘密情報を入力しないでください。</small></p></section>
+<section class="card"><h2>02 / 引数の対応を確認</h2><p id="summary">解析してください。</p><div id="mapping"></div><button id="build" disabled>位置指定に変換</button></section>
+<section class="card"><h2>03 / 変換結果</h2><p id="status" role="status" aria-live="polite">未解析</p><pre id="output">—</pre><button id="save" disabled>テキスト保存 / Export</button><p><small>POSIX 対応環境向け。実行時の型・翻訳の意味・対象ライブラリ互換性は別途確認。自動推測や書式の実行はしません。</small></p></section></main>
+<script id="core">
+'use strict';
+function parseFormat(s){
+ if(typeof s!=='string'||s.length>12000)throw Error('入力は12000文字以内');
+ const out=[];let slot=1;
+ for(let i=0;i<s.length;i++){
+  if(s[i]!=='%')continue;if(s[i+1]==='%'){i++;continue;}
+  const m=/^%([-+ #0]*)(\*|[1-9]\d*)?(\.(?:\*|\d*))?(hh|ll|h|l)?([diuoxXfegcs])/.exec(s.slice(i));
+  if(!m)throw Error('未対応の書式: '+s.slice(i,i+18));
+  const [raw,flags,w='',p='',len='',c]=m;
+  const integer='diuoxX'.includes(c),allowed= c==='s'||c==='c'?'-':c==='d'||c==='i'?'-+ 0':c==='u'?'-0':integer?'-#0':'-+ #0';
+  if((len&&!integer)||[...flags].some(f=>!allowed.includes(f))||(c==='c'&&p))throw Error('未対応の修飾: '+raw);
+  const width=w==='*'?slot++:null,precision=p==='.*'?slot++:null,value=slot++;
+  out.push({raw,flags,w,p,len,c,width,precision,value,start:i,end:i+raw.length,sig:[len,c,!!width,!!precision].join('/')});
+  if(out.length>60)throw Error('指定子は60個以内');i+=raw.length-1;
+ }
+ return out;
+}
+function relay(src,dst,map){
+ const a=parseFormat(src),b=parseFormat(dst);
+ if(a.length!==b.length||map.length!==b.length||new Set(map).size!==a.length||map.some(k=>!Number.isInteger(k)||k<0||k>=a.length))throw Error('全指定子を1対1で対応付けてください');
+ let result='',pos=0;const changes=[];
+ b.forEach((t,i)=>{const u=a[map[i]];if(t.sig!==u.sig)throw Error('型・動的幅・動的精度が一致しません: '+t.raw+' / '+u.raw);
+ const w=t.width?'*'+u.width+'$':t.w,p=t.precision?'.*'+u.precision+'$':t.p;
+ const token='%'+u.value+'$'+t.flags+w+p+t.len+t.c;
+ if(t.flags!==u.flags||(!t.width&&t.w!==u.w)||(!t.precision&&t.p!==u.p))changes.push(i+1);
+ result+=dst.slice(pos,t.start)+token;pos=t.end;});
+ return {text:result+dst.slice(pos),changes};
+}
+</script><script>
+const $=id=>document.getElementById(id);let parsed=null,generated=null;
+function invalidate(){parsed=null;generated=null;$('mapping').replaceChildren();$('summary').textContent='解析してください。';$('output').textContent='—';$('status').textContent='未解析';$('status').className='';$('build').disabled=true;$('save').disabled=true;}
+function error(e){$('status').textContent=e.message;$('status').className='bad';$('output').textContent='—';$('save').disabled=true;generated=null;}
+function analyze(example=false){invalidate();try{const a=parseFormat($('src').value),b=parseFormat($('dst').value);if(a.length!==b.length)throw Error('指定子の数が異なります: '+a.length+' / '+b.length);parsed={a,b};$('summary').textContent='原文 '+a.length+' 指定子 / '+a.reduce((n,t)=>n+1+!!t.width+!!t.precision,0)+' 引数。幅・精度の * も独立した引数です。';b.forEach((t,i)=>{const row=document.createElement('div');row.className='maprow';const label=document.createElement('label');label.textContent='翻訳 #'+(i+1)+' '+t.raw;const select=document.createElement('select');select.setAttribute('aria-label','翻訳指定子 '+(i+1)+' の原文対応');select.add(new Option('原文を選択',''));a.forEach((u,j)=>{if(t.sig===u.sig)select.add(new Option('#'+(j+1)+' '+u.raw+' | value '+u.value+(u.width?' / width '+u.width:'')+(u.precision?' / precision '+u.precision:''),String(j)));});if(example)select.value=String([1,0,2][i]);select.addEventListener('change',()=>{generated=null;$('output').textContent='—';$('save').disabled=true;$('status').textContent='対応を再確認してください';$('status').className='';});label.append(select);row.append(label);$('mapping').append(row);});$('build').disabled=false;$('status').textContent='対応を選択してください';}catch(e){error(e)}}
+function build(){try{if(!parsed)throw Error('解析が必要です');const map=[...$('mapping').querySelectorAll('select')].map(s=>s.value===''?-1:Number(s.value));generated=relay($('src').value,$('dst').value,map);$('output').textContent=generated.text;$('status').textContent='変換成功'+(generated.changes.length?' / 静的な表示指定の差異: #'+generated.changes.join(', #'):'');$('status').className='ok';$('save').disabled=false;}catch(e){error(e)}}
+function sample(){$('src').value='From %s to %s: %*.*f USD (100%%)';$('dst').value='到着先 %s、出発地 %s：%*.*f USD (100%%)';analyze(true);build();}
+$('src').addEventListener('input',invalidate);$('dst').addEventListener('input',invalidate);$('parse').addEventListener('click',()=>analyze());$('example').addEventListener('click',sample);$('build').addEventListener('click',build);$('save').addEventListener('click',()=>{if(!generated)return;const url=URL.createObjectURL(new Blob([generated.text],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='argrelay.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});sample();
+</script></html>
