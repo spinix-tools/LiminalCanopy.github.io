@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RepeatStash | 柄合わせ端材ラボ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f3ed;color:#20352f;font:15px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 18px 60px}header{border-bottom:1px solid #bfcac1;padding:12px 0 20px}h1{font-size:clamp(28px,5vw,48px);line-height:1.15;margin:8px 0}h2{font-size:20px;margin:0 0 12px}small,.hint{color:#53685f}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}.panel{background:#fff;border:1px solid #d7ded5;border-radius:14px;padding:18px;min-width:0}label{display:block;font-weight:650}textarea,input{font:inherit;width:100%;border:1px solid #aebdb3;border-radius:8px;padding:10px;background:#fafbf8;color:inherit}textarea{min-height:125px;resize:vertical}input{max-width:180px}button{font:inherit;font-weight:700;border:1px solid #23604d;border-radius:8px;background:#23604d;color:white;padding:10px 17px;cursor:pointer}button.secondary{background:white;color:#23604d}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}.metric{background:#e9f0e9;border-radius:10px;padding:12px;min-width:0}.metric strong{display:block;font-size:clamp(18px,4vw,32px);line-height:1.2}.metric small{display:block}.track{height:42px;display:flex;background:#e3e5df;border-radius:5px;overflow:hidden;margin:5px 0 12px}.track span{display:block;min-width:0;overflow:hidden;text-align:center;font-size:12px;line-height:42px;white-space:nowrap}.cut{background:#347b67;color:white;border-right:1px solid white}.skip{background:repeating-linear-gradient(135deg,#dcb67b,#dcb67b 5px,#f1dbb5 5px,#f1dbb5 10px)}.stocktitle{font-weight:700;overflow-wrap:anywhere}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:8px;border-bottom:1px solid #e0e5df;overflow-wrap:anywhere}#message{min-height:26px;font-weight:650;color:#8a4226}.muted{color:#53685f}footer{margin-top:24px;font-size:13px;color:#53685f}@media(max-width:650px){.grid{grid-template-columns:1fr}.panel{padding:13px}.metric{padding:8px}.stats{gap:5px}main{padding:14px 12px 40px}}
+</style>
+<main><header><small>HOURLY APP LAB / MATERIAL REUSE</small><h1>RepeatStash</h1><div>柄を合わせながら、壁紙の端材を使い切る。</div><p class="hint">同一品番・ロット・有効幅の端材のみ。すべて端末内で計算します。</p></header>
+<section class="grid"><div class="panel"><h2>01 / 端材</h2><label for="repeat">柄の縦リピート（mm）</label><input id="repeat" type="number" min="1" max="10000" step="1" value="600"><p class="hint">基準柄を位相0とし、下方向に測った端材先頭の位相を入力。</p><label for="stock">名前, 長さ(mm), 先頭位相(mm)</label><textarea id="stock" spellcheck="false">A,1600,0
+B,900,300</textarea><small>最大8本。位相は0〜リピート−1。方向は反転しません。</small></div><div class="panel"><h2>02 / 必要な裁断片</h2><label for="pieces">名前, 裁断長(mm), 裁断開始位相(mm)</label><textarea id="pieces" spellcheck="false">窓上,600,300
+壁A,900,0
+壁B,900,300</textarea><p class="hint">最大10片。裁断長は上下の切りしろ込み。開始位相は施工開始位置ではなく、切りしろ分だけ手前の位相です。</p><p class="hint">優先順：再利用する長さを最大化 → 片数を最大化 → 柄合わせの切り捨て長を最小化。</p></div></section>
+<div class="actions"><button id="run">最適な裁断計画</button><button id="reset" class="secondary">サンプルに戻す</button><button id="save" class="secondary" disabled>JSON保存</button></div><div id="message" role="status" aria-live="polite"></div><section id="result" class="panel" hidden></section><footer>幅方向の裁断、継ぎ足し、逆貼り、傷、刃の切幅、色差はモデル外。実際の柄と寸法を確認してから裁断してください。</footer></main>
+<script id="core">
+'use strict';
+const mod=(x,m)=>((x%m)+m)%m;
+function parseRows(text,max,R){
+ const lines=text.trim()?text.trim().split(/\r?\n/):[];
+ if(lines.length>max)throw Error('行数が上限を超えています');
+ const names=new Set();return lines.map((line,i)=>{const a=line.split(',').map(s=>s.trim());if(a.length!==3||!a[0]||a[0].length>60||names.has(a[0])||!/^\d+$/.test(a[1])||!/^\d+$/.test(a[2]))throw Error(`${i+1}行目: 名前・整数値・重複を確認`);const len=Number(a[1]),phase=Number(a[2]);if(!Number.isSafeInteger(len)||len<1||len>100000||!Number.isSafeInteger(phase)||phase<0||phase>=R)throw Error(`${i+1}行目: 長さ・位相が範囲外`);names.add(a[0]);return {name:a[0],len,phase}});
+}
+function solve(stocks,pieces,R){
+ const n=pieces.length,N=1<<n,all=N-1,sums=new Int32Array(N),counts=new Uint8Array(N);
+ for(let m=1;m<N;m++){const b=m&-m,j=31-Math.clz32(b);sums[m]=sums[m^b]+pieces[j].len;counts[m]=counts[m^b]+1}
+ const tables=stocks.map(s=>{const end=new Float64Array(N).fill(Infinity),last=new Int8Array(N).fill(-1);end[0]=0;
+ for(let m=0;m<N;m++)if(Number.isFinite(end[m]))for(let j=0;j<n;j++)if(!(m&(1<<j))){const p=pieces[j],start=end[m]+mod(p.phase-s.phase-end[m],R),e=start+p.len,k=m|(1<<j);if(e<=s.len&&e<end[k]){end[k]=e;last[k]=j}}
+ return {end,last}});
+ let dp=new Float64Array(N).fill(Infinity);dp[0]=0;const history=[];
+ for(const t of tables){const next=new Float64Array(N).fill(Infinity),choice=new Int32Array(N).fill(-1);for(let m=0;m<N;m++)if(Number.isFinite(dp[m])){const free=all^m;for(let sub=free;;sub=(sub-1)&free){const cost=dp[m]+t.end[sub]-sums[sub],k=m|sub;if(cost<next[k]){next[k]=cost;choice[k]=sub}if(!sub)break}}history.push(choice);dp=next}
+ let best=0;for(let m=1;m<N;m++)if(Number.isFinite(dp[m])&&(sums[m]>sums[best]||sums[m]===sums[best]&&(counts[m]>counts[best]||counts[m]===counts[best]&&dp[m]<dp[best])))best=m;
+ const plans=stocks.map(s=>({...s,cuts:[],left:s.len}));let mask=best;
+ for(let i=stocks.length-1;i>=0;i--){let sub=history[i][mask];mask^=sub;const t=tables[i],plan=plans[i];plan.left=plan.len-t.end[sub];while(sub){const j=t.last[sub],p=pieces[j],prev=sub^(1<<j),end=t.end[sub],start=end-p.len;plan.cuts.unshift({piece:j,name:p.name,start,end,skip:start-t.end[prev]});sub=prev}}
+ return {repeat:R,reused:sums[best],count:counts[best],waste:dp[best],total:sums[all],plans,missing:pieces.filter((p,j)=>!(best&(1<<j)))};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id),initial={repeat:'600',stock:'A,1600,0\nB,900,300',pieces:'窓上,600,300\n壁A,900,0\n壁B,900,300'};let report=null;
+function element(tag,text,parent,cls){const e=document.createElement(tag);if(text!==null)e.textContent=text;if(cls)e.className=cls;if(parent)parent.append(e);return e}
+function invalidate(){report=null;$('save').disabled=true;$('result').hidden=true;$('message').textContent=''}
+function render(r){const out=$('result');out.replaceChildren();out.hidden=false;element('h2','03 / 裁断計画',out);const stats=element('div',null,out,'stats');for(const [title,val] of [['再利用長',`${r.reused} mm`],['不足長',`${r.total-r.reused} mm`],['柄合わせロス',`${r.waste} mm`]]){const m=element('div',null,stats,'metric');element('small',title,m);element('strong',val,m)}element('p',`${r.count}片を確保。緑=裁断片、斜線=柄合わせの切り捨て、灰=末尾残り。`,out,'muted');
+ for(const s of r.plans){element('div',`${s.name} / ${s.len} mm / 残り ${s.left} mm`,out,'stocktitle');const track=element('div',null,out,'track');function seg(len,cls,label){if(!len)return;const e=element('span',label,track,cls);e.style.width=`${100*len/s.len}%`;e.title=`${label}: ${len} mm`}for(const c of s.cuts){seg(c.skip,'skip',`${c.skip}`);seg(c.end-c.start,'cut',c.name)}seg(s.left,'','残り');}
+ const wrap=element('div',null,out,'tablewrap'),table=element('table',null,wrap),head=element('tr',null,table);for(const h of ['端材','裁断片','先頭から開始','終了','先行ロス'])element('th',h,head);for(const s of r.plans)for(const c of s.cuts){const row=element('tr',null,table);for(const v of [s.name,c.name,c.start,c.end,c.skip])element('td',String(v),row)}element('h2','未割当',out);element('p',r.missing.length?r.missing.map(p=>`${p.name} (${p.len} mm / 位相 ${p.phase})`).join('、'):'なし：全片を確保できました。',out);}
+function run(){invalidate();try{const R=Number($('repeat').value);if(!Number.isSafeInteger(R)||R<1||R>10000)throw Error('リピートは1〜10000の整数mm');const stocks=parseRows($('stock').value,8,R),pieces=parseRows($('pieces').value,10,R);if(!pieces.length)throw Error('裁断片を1件以上入力');report=solve(stocks,pieces,R);render(report);$('save').disabled=false;$('message').textContent='計算完了（入力モデル内の厳密最適解）'}catch(e){invalidate();$('message').textContent=e.message}}
+for(const id of Object.keys(initial))$(id).addEventListener('input',invalidate);$('run').onclick=run;$('reset').onclick=()=>{for(const [id,v] of Object.entries(initial))$(id).value=v;run()};$('save').onclick=()=>{if(!report)return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='repeatstash-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};run();
+</script></html>
