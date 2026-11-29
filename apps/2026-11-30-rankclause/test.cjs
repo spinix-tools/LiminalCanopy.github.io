@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const context=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],context);
+const call=(name,...args)=>JSON.parse(JSON.stringify(vm.runInContext(name+'('+args.map(a=>JSON.stringify(a)).join(',')+')',context)));
+const teams=['A','B','C','D'],matches=[['A','B',0,1],['A','C',4,0],['A','D',2,0],['B','C',0,2],['B','D',1,0]];
+const d=call('parse',teams.join('\n'),matches.map(x=>x.join(',')).join('\n'),1,5),r=call('audit',d);
+assert.deepEqual(d.missing,[['C','D']]);assert.deepEqual(r.current.changes,['A','B']);assert.equal(r.current.A[0].t,'A');assert.equal(r.current.B[0].t,'B');assert.equal(r.scenarios.length,36);assert.equal(r.scenarios.filter(s=>s.changes.length).length,31);assert.equal(r.scenarios.filter(s=>s.cutoff.length).length,21);
+assert.deepEqual(call('compare',['A','B'],[['A','B',0,0]],1).A.map(s=>[s.lo,s.hi]),[[1,2],[1,2]]);assert.equal(call('qualify',{lo:1,hi:2},1),'同率未決');
+for(const bad of [['A\nA','',1,5],['A\nB','A,B,1,0\nB,A,2,1',1,5],['A\nB','A,B,-1,0',1,5],['A\nB','A,X,1,0',1,5],['A\nB','',3,5],['A\nB','',1,13]])assert.throws(()=>call('parse',...bad));
+// Independent per-team tally + pairwise rank count; no production sorting or grouping.
+function oracle(ts,ms,head){function tally(t,group){let p=0,f=0,a=0;for(const [u,v,x,y] of ms){if(t!==u&&t!==v)continue;const own=t===u?x:y,opp=t===u?y:x,other=t===u?v:u;if(!group.includes(other))continue;p+=own===opp?1:own>opp?3:0;f+=own;a+=opp}return [p,f-a,f]}const overall=ts.map(t=>tally(t,ts)),keys=ts.map((t,i)=>{const o=overall[i],group=ts.filter((_,j)=>overall[j][0]===o[0]);return [o[0],...(head?tally(t,group):[]),...o.slice(1)]});const compare=(x,y)=>{const j=x.findIndex((v,i)=>v!==y[i]);return j<0?0:Math.sign(x[j]-y[j])};return ts.map((t,i)=>[t,1+keys.filter(x=>compare(x,keys[i])>0).length,keys.filter(x=>compare(x,keys[i])>=0).length]).sort((a,b)=>a[0].localeCompare(b[0]))}
+let seed=20261130;function rand(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return (seed>>>8)%n}
+for(let z=0;z<300;z++){const ts=Array.from({length:2+rand(11)},(_,i)=>'T'+i),ms=[];for(let i=0;i<ts.length;i++)for(let j=i+1;j<ts.length;j++)if(rand(5))ms.push([ts[i],ts[j],rand(7),rand(7)]);for(const head of [false,true]){const got=call('rank',ts,ms,head).map(x=>[x.t,x.lo,x.hi]).sort((a,b)=>a[0].localeCompare(b[0]));assert.deepEqual(got,oracle(ts,ms,head))}}
+const big=Array.from({length:12},(_,i)=>'T'+i),all=[];for(let i=0;i<12;i++)for(let j=i+1;j<12;j++)all.push([big[i],big[j],0,0]);all.pop();assert.equal(call('audit',call('parse',big.join('\n'),all.map(x=>x.join(',')).join('\n'),6,12)).scenarios.length,169);
+console.log('Fixed assertions: 16 passed; independent rank comparisons: 600 passed; max scenario grid: 169.');
