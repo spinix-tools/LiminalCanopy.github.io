@@ -1,0 +1,9 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const code=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1];const ctx=vm.createContext({});vm.runInContext(code+'\nthis.api={audit,length,defaults};',ctx);const {audit,length,defaults}=ctx.api;
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} vs ${b}`);
+const sample=audit(defaults);assert.equal(sample.length,2);assert.equal(sample[0].status,'none');assert.equal(sample[1].status,'partial');
+for(const side of sample){const k=side.side+'s';const v={...defaults,unc:0,[k]:side.nom};assert.equal(audit(v).find(x=>x.side===side.side).status,'full');assert.equal(audit({...v,[k]:side.nom+20}).find(x=>x.side===side.side).status,'none');}
+for(const bad of [{holes:31},{unc:-1},{lc:8},{lp:NaN},{offset:20,ld:10},{erd:100,lp:100},{ls:0}])assert.throws(()=>audit({...defaults,...bad}));
+let seed=418;const rand=()=>((seed=(1664525*seed+1013904223)>>>0)/2**32);
+for(let i=0;i<500;i++){const v={...defaults,erd:400+rand()*300,unc:rand()*10,lp:30+rand()*70,rp:30+rand()*70,ld:25+rand()*20,rd:25+rand()*20,offset:rand()*10-5,lc:i%5,rc:(i+1)%5,ls:150+rand()*200,rs:150+rand()*200};for(const r of audit(v)){const s=r.side,angle=2*Math.PI*v[s+'c']/(v.holes/2),z=v[s+'d']+(s==='l'?-v.offset:v.offset),p=v[s+'p']/2;const independent=e=>Math.sqrt((e/2)**2+p*p+z*z-e*p*Math.cos(angle))-v.hole/2;near(r.nom,independent(v.erd));near(r.min,independent(v.erd-v.unc));near(r.max,independent(v.erd+v.unc));for(let j=0;j<=20;j++){const x=independent(v.erd-v.unc+2*v.unc*j/20);assert.ok(x>=r.min-1e-8&&x<=r.max+1e-8);}assert.equal(r.status,r.min>=r.lo&&r.max<=r.hi?'full':r.max<r.lo||r.min>r.hi?'none':'partial');}}
+console.log('500 generated geometry/interval cases and fixed assertions passed');console.log(JSON.stringify(sample,null,2));
