@@ -1,0 +1,43 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>MeridianSeam | 経度180°分割</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f6;color:#17333f;font:16px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}header{background:#143b49;color:white;padding:24px;border-radius:16px}h1{margin:0;font-size:clamp(26px,5vw,40px)}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}section{background:white;border:1px solid #cddde2;border-radius:14px;padding:18px;min-width:0}textarea{width:100%;min-height:240px;resize:vertical;font:13px/1.5 ui-monospace,monospace;background:#f8fafb;color:#17333f;border:1px solid #a6bbc4;border-radius:8px;padding:10px}button,input{font:inherit}button{cursor:pointer;border:1px solid #246478;border-radius:8px;background:#246478;color:white;padding:8px 14px;margin:4px 4px 4px 0}button.secondary{background:white;color:#246478}button:disabled{opacity:.4;cursor:default}canvas{width:100%;height:auto;background:#eaf2f5;border:1px solid #cddde2;border-radius:8px}small{color:#48626d}#status{font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;font-weight:600}footer{margin:18px 0;color:#48626d}input[type=file]{max-width:100%}button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #d38a30;outline-offset:2px}@media(max-width:700px){main{padding:12px}.grid{grid-template-columns:1fr}section{padding:14px}}
+</style><main><header><small style="color:#bce2e9">GEOSPATIAL QA / 01</small><h1>MeridianSeam</h1><p>経度180°をまたぐ線を分割し、地図の反対側への誤描画を防ぐ。</p></header><p>短い経度方向への移動を仮定します。測地線ではなく経緯度の線形補間です。実データの意図を確認してから使用してください。</p><div class="grid"><section><h2>01 / 入力</h2><label for="src">GeoJSON（線のみ）</label><textarea id="src" spellcheck="false"></textarea><input id="file" type="file" accept=".geojson,.json,application/json"><div><button id="run">分割・監査</button><button class="secondary" id="sample">サンプル</button></div><small>2 MB以下・20,000頂点以下。LineString / MultiLineString / Feature / FeatureCollection。座標は2Dまたは3D。</small></section><section><h2>02 / 結果</h2><p id="status" role="status" aria-live="polite">未解析</p><label for="out">修正済み GeoJSON</label><textarea id="out" readonly spellcheck="false"></textarea><button id="save" disabled>GeoJSON 保存</button><button class="secondary" id="audit" disabled>監査 JSON 保存</button></section><section><h2>03 / 修正前（経緯度平面）</h2><canvas id="before" width="720" height="400" aria-label="修正前の線の概略図"></canvas><small>赤：経度差が180°を超える線分</small></section><section><h2>04 / 修正後（経緯度平面）</h2><canvas id="after" width="720" height="400" aria-label="修正後の線の概略図"></canvas><small>緑：分割された線。背景地図は使用しません。</small></section></div><footer>端末内処理 / No upload / API不要。bboxは除去します。属性・ID・その他のメンバーは保持しますが、外部メンバーの整合性は未検査です。</footer></main>
+<script id="core">
+function convert(input){
+ const before=[],after=[],report={vertices:0,lines:0,parts:0,rawJumps:0,splitBoundaries:0,removedBbox:0};
+ const fail=m=>{throw Error(m)};
+ function line(ps){
+  if(!Array.isArray(ps)||ps.length<2)fail('各線は2頂点以上必要です');
+  const dim=ps[0]?.length;
+  for(const p of ps){if(++report.vertices>20000)fail('頂点上限超過');if(!Array.isArray(p)||![2,3].includes(dim)||p.length!==dim||!p.every(Number.isFinite)||Math.abs(p[0])>180||Math.abs(p[1])>90)fail('座標範囲・次元が不正です')}
+  report.lines++;before.push(ps);const parts=[];let last=null;
+  function append(a,b){if(!last||!last.at(-1).every((v,i)=>v===a[i])){last=[a,b];parts.push(last)}else last.push(b)}
+  for(let i=1;i<ps.length;i++){
+   const a=ps[i-1],b=ps[i],d=b[0]-a[0];if(Math.abs(d)===180)fail('経度差180°は方向が不明です。中間点を追加してください');
+   if(Math.abs(d)>180)report.rawJumps++;
+   if(Math.abs(d)<=180){
+    if(a[0]===b[0]&&Math.abs(a[0])===180&&last){const x=last.at(-1)[0];append([x,...a.slice(1)],[x,...b.slice(1)])}else append(a,b);continue
+   }
+   const seam=d<0?180:-180,da=Math.abs(seam-a[0]),db=Math.abs(-seam-b[0]);
+   if(da===0&&db===0){const x=last?last.at(-1)[0]:seam;append([x,...a.slice(1)],[x,...b.slice(1)])}
+   else if(da===0)append([-seam,...a.slice(1)],b);
+   else if(db===0)append(a,[seam,...b.slice(1)]);
+   else{const t=da/(da+db),p=[seam,...a.slice(1).map((v,j)=>v*(1-t)+b[j+1]*t)];append(a,p);append([-seam,...p.slice(1)],b)}
+  }
+  report.parts+=parts.length;report.splitBoundaries+=parts.length-1;after.push(...parts);return parts;
+ }
+ function clean(o){if(!o||typeof o!=='object'||Array.isArray(o))fail('GeoJSONオブジェクトが必要です');if('crs'in o)fail('独自CRSには非対応です');const z={...o};if('bbox'in z){delete z.bbox;report.removedBbox++}return z}
+ function geometry(g){const z=clean(g);let p;if(g.type==='LineString')p=line(g.coordinates);else if(g.type==='MultiLineString'&&Array.isArray(g.coordinates)&&g.coordinates.length)p=g.coordinates.flatMap(line);else fail('線ジオメトリ以外は非対応です');z.type=g.type==='LineString'&&p.length===1?'LineString':'MultiLineString';z.coordinates=z.type==='LineString'?p[0]:p;return z}
+ function feature(f){const z=clean(f);if(f.type!=='Feature'||!('properties'in f)||(f.properties!==null&&(typeof f.properties!=='object'||Array.isArray(f.properties))))fail('Feature形式が不正です');z.geometry=geometry(f.geometry);return z}
+ let output;if(input?.type==='FeatureCollection'){output=clean(input);if(!Array.isArray(input.features)||!input.features.length)fail('空または不正なFeatureCollection');output.features=input.features.map(feature)}else output=input?.type==='Feature'?feature(input):geometry(input);
+ return {output,report,before,after};
+}
+</script><script>
+const $=id=>document.getElementById(id);let current=null,revision=0;
+const sample={type:'Feature',id:'demo',properties:{name:'synthetic route'},geometry:{type:'LineString',coordinates:[[150,28],[175,35],[-165,42],[-145,38]]}};
+function draw(id,lines,raw){const c=$(id),ctx=c.getContext('2d'),X=x=>30+(x+180)*660/360,Y=y=>20+(90-y)*360/180;ctx.clearRect(0,0,720,400);ctx.font='15px system-ui';ctx.fillStyle='#48626d';ctx.strokeStyle='#c1d3db';ctx.lineWidth=1;for(let x=-180;x<=180;x+=60){ctx.beginPath();ctx.moveTo(X(x),20);ctx.lineTo(X(x),380);ctx.stroke();ctx.fillText(x+'°',Math.min(674,X(x)-14),395)}for(let y=-90;y<=90;y+=30){ctx.beginPath();ctx.moveTo(30,Y(y));ctx.lineTo(690,Y(y));ctx.stroke()}for(const line of lines)for(let i=1;i<line.length;i++){const a=line[i-1],b=line[i];ctx.strokeStyle=raw&&Math.abs(b[0]-a[0])>180?'#b84332':'#197b68';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(X(a[0]),Y(a[1]));ctx.lineTo(X(b[0]),Y(b[1]));ctx.stroke()}}
+function clear(message='未解析'){current=null;$('status').textContent=message;$('out').value='';$('save').disabled=$('audit').disabled=true;draw('before',[],true);draw('after',[],false)}
+function run(){clear();try{const s=$('src').value;if(new TextEncoder().encode(s).length>2000000)throw Error('2 MB上限超過');current=convert(JSON.parse(s));const r=current.report;$('out').value=JSON.stringify(current.output,null,2);$('status').textContent='経度ジャンプ '+r.rawJumps+' 件 / 線 '+r.lines+' → '+r.parts+' パート / 分割 '+r.splitBoundaries+' 件 / bbox除去 '+r.removedBbox+' 件';draw('before',current.before,true);draw('after',current.after,false);$('save').disabled=$('audit').disabled=false}catch(e){clear('エラー: '+e.message)}}
+function download(data,name){const u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+$('src').oninput=()=>{revision++;clear()};$('run').onclick=()=>{revision++;run()};$('sample').onclick=()=>{revision++;$('src').value=JSON.stringify(sample,null,2);$('file').value='';run()};$('file').onchange=async()=>{const token=++revision,f=$('file').files[0];clear();if(!f)return;$('src').value='';try{if(f.size>2000000)throw Error('2 MB上限超過');const s=await f.text();if(token!==revision)return;$('src').value=s;run()}catch(e){if(token===revision)clear(e.message)}};$('save').onclick=()=>{if(current)download(current.output,'meridian-fixed.geojson')};$('audit').onclick=()=>{if(current)download(current.report,'meridian-audit.json')};$('sample').click();
+</script></html>
