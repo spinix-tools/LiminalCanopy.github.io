@@ -1,0 +1,16 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');const ctx={module:{exports:{}}};vm.runInNewContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],ctx);const {normalize,canonical,check13,candidateCodes,audit,apply}=ctx.module.exports;let n=0;const t=(name,fn)=>{fn();n++;console.log('PASS',name)};
+t('normalization',()=>assert.equal(normalize(' ０３０-６４０６１５２ '),'0306406152'));
+t('10 to 13',()=>assert.equal(canonical('0306406152'),'9780306406157'));
+t('X digit',()=>assert.equal(canonical('080442957X'),'9780804429573'));
+t('13 and bad checksum',()=>{assert.equal(canonical('9780306406157'),'9780306406157');assert.equal(canonical('9780306406158'),null)});
+t('exclude ISMN and JAN',()=>{for(const b of ['979000000000','192003601500'])assert.equal(canonical(b+check13(b)),null)});
+t('979 ISBN format',()=>{const b='979123456789';assert.equal(canonical(b+check13(b)),b+check13(b))});
+t('count exact equivalent copies',()=>{const a=audit('0306406152\n9780306406157','9780306406157');assert.equal(a.matched.length,1);assert.equal(a.missing[0].count,1)});
+t('exact matches prioritized and candidates',()=>{const a=audit('9780306406157','9780306406158\n0306406152');assert.equal(a.review[0].candidates.length,0);assert.equal(a.matched.length,1)});
+t('adjacent transposition',()=>assert(candidateCodes('9784101902058').some(c=>c.isbn==='9784101092058')));
+t('substitution and manual capacity',()=>{const a=audit('9784000000000','9784000000001\n9784000000001');assert.equal(a.review[0].candidates[0].isbn,'9784000000000');assert.equal(apply(a,{1:'9784000000000'}).missing.length,0);assert.throws(()=>apply(a,{1:'9784000000000',2:'9784000000000'}));assert.throws(()=>apply(a,{1:'9780306406157'}))});
+t('invalid expected, size and empty expected',()=>{assert.throws(()=>audit('bad',''));assert.throws(()=>audit('',''));assert.throws(()=>audit('0306406152\n'.repeat(2001),''))});
+t('valid checksum transposition can be candidate',()=>{const b='978160000000',v=b+check13(b),s=v.slice(0,3)+v[4]+v[3]+v.slice(5);assert(canonical(s));assert(audit(v,s).review[0].candidates.some(c=>c.isbn===v))});
+t('2000 rows',()=>assert.equal(audit('0306406152\n'.repeat(2000),'9780306406157\n'.repeat(2000)).matched.length,2000));
+t('generated substitution recovery 300 cases',()=>{for(let i=0;i<300;i++){const b='978'+String(i*7919).padStart(9,'0'),v=b+check13(b),p=i%13,s=v.slice(0,p)+((Number(v[p])+1)%10)+v.slice(p+1);assert(candidateCodes(s).some(c=>c.isbn===v),s)}});
+console.log(`${n} test groups passed`);
