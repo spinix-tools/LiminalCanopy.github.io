@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>DialectRelay | CSV取込差分</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f5;color:#17343c;font:15px/1.6 system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:24px}header{background:#17343c;color:white;padding:24px;border-radius:16px}h1{margin:0;font-size:30px}h2{font-size:18px;margin:0 0 12px}p{margin:8px 0}section{background:white;border:1px solid #d6e1e3;border-radius:12px;padding:18px;margin-top:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.profile{background:#edf5f4;padding:12px;border-radius:8px}label{display:block;font-weight:600;margin:6px 0}textarea,input,select,button{font:inherit}textarea,input,select{width:100%;padding:9px;border:1px solid #9bb0b4;border-radius:6px;background:white;color:inherit}textarea{min-height:150px;font-family:monospace;resize:vertical}button{padding:9px 14px;border:1px solid #11675e;border-radius:7px;background:#11675e;color:white;cursor:pointer}button.alt{background:white;color:#11675e}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.muted{color:#526b70;font-size:13px}.bad{color:#a03724}.good{color:#11675e}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px;text-align:left;border-bottom:1px solid #d6e1e3;vertical-align:top;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:12px/1.5 monospace}.stats{font-size:17px;font-weight:700}#error{white-space:pre-wrap;color:#a03724}summary{cursor:pointer}footer{margin:16px 0;color:#526b70;font-size:12px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:1fr}header,section{padding:14px}h1{font-size:25px}}
+</style><main><header><div>DATA IMPORT / PREFLIGHT</div><h1>DialectRelay</h1><p>同じCSVを旧・新設定で読み、静かな列ずれとレコード境界の変化を見つける。</p></header>
+<section><h2>01 / 入力</h2><label for="source">CSV / TSV（架空の商品データ等。秘密・個人情報は入力しない）</label><textarea id="source" spellcheck="false"></textarea><div class="actions"><button id="sample" class="alt">サンプル</button><button id="multi" class="alt">引用・改行サンプル</button></div><label for="expected">期待する列数（1–100）</label><input id="expected" type="number" min="1" max="100" value="3"><p class="muted">最大100,000文字、2,000レコード、100列。先頭BOMのみ除去。空行も1レコードとして扱います。</p></section>
+<section><h2>02 / 取込設定</h2><div class="grid"><div class="profile"><strong>旧設定 A</strong><label for="da">区切り</label><select id="da"><option value=",">カンマ</option><option value=";">セミコロン</option><option value="tab">タブ</option><option value="|">パイプ</option></select><label for="qa">引用符</label><select id="qa"><option value="yes">二重引用符（厳密）</option><option value="no">引用処理なし</option></select></div><div class="profile"><strong>新設定 B</strong><label for="db">区切り</label><select id="db"><option value=",">カンマ</option><option value=";">セミコロン</option><option value="tab">タブ</option><option value="|">パイプ</option></select><label for="qb">引用符</label><select id="qb"><option value="yes">二重引用符（厳密）</option><option value="no">引用処理なし</option></select></div></div><div class="actions"><button id="run">比較監査</button><button id="save" class="alt" disabled>JSON報告を保存</button></div><p id="error" role="alert"></p></section>
+<section id="results" hidden><h2>03 / 監査結果</h2><div id="stats" class="grid"></div><p id="verdict" class="stats" role="status"></p><label><input type="checkbox" id="only" checked style="width:auto"> 差分・列数不一致のみ表示</label><div class="scroll"><table><thead><tr><th>開始行</th><th>旧設定 A</th><th>新設定 B</th><th>判定</th></tr></thead><tbody id="diff"></tbody></table></div><p id="count" class="muted"></p><h2>04 / 全8設定の列数適合</h2><p class="muted">期待列数との一致は内容の正しさを保証しません。自動採用しません。</p><div class="scroll"><table><thead><tr><th>区切り / 引用</th><th>レコード</th><th>列数不一致</th><th>結果</th></tr></thead><tbody id="candidates"></tbody></table></div></section><footer>ローカル処理のみ。実際のExcel・ETLの挙動や文字コード、型推論、数式安全性は保証しません。JSONは元のセル値を含むため共有前に確認してください。</footer></main>
+<script id="core">
+'use strict';
+const DELIMS=[',',';','\t','|'];
+function parseCSV(input,delimiter,quoted){
+ if(typeof input!=='string'||input.length>100000||!DELIMS.includes(delimiter)||typeof quoted!=='boolean')throw Error('入力上限または設定が不正');
+ const s=input.replace(/^\uFEFF/,'');if(!s.length)throw Error('空の入力');
+ const rows=[];let cells=[],field='',state=0,line=1,start=1,pending=false;
+ const fail=m=>{throw Error(`${line}行目: ${m}`)};
+ const push=()=>{cells.push(field);if(cells.length>100)fail('100列を超過');field='';state=0};
+ const record=()=>{push();rows.push({start,end:line,cells});if(rows.length>2000)fail('2,000レコードを超過');cells=[];pending=false};
+ for(let i=0;i<s.length;i++){
+  const c=s[i],nl=c==='\r'||c==='\n',crlf=c==='\r'&&s[i+1]==='\n';pending=true;
+  if(state===2){if(c==='"'){if(s[i+1]==='"'){field+='"';i++}else state=3}else if(nl){field+=crlf?'\r\n':c;if(crlf)i++;line++}else field+=c;continue}
+  if(nl){record();if(crlf)i++;line++;start=line;continue}
+  if(c===delimiter){push();continue}
+  if(state===3)fail('閉じ引用符の後に余分な文字');
+  if(quoted&&c==='"'){if(state!==0)fail('非引用フィールド内の引用符');state=2;continue}
+  field+=c;state=1;
+ }
+ if(state===2)fail('引用符が閉じていない');if(pending)record();return rows;
+}
+function profile(input,d,q,n){try{const rows=parseCSV(input,d,q);return {delimiter:d,quoted:q,rows,bad:rows.filter(r=>r.cells.length!==n).length,error:null}}catch(e){return {delimiter:d,quoted:q,rows:null,bad:null,error:e.message}}}
+function audit(input,a,b,n){
+ if(!Number.isInteger(n)||n<1||n>100)throw Error('期待列数は1〜100の整数');
+ const A=profile(input,a.d,a.q,n),B=profile(input,b.d,b.q,n),diff=[];
+ if(A.rows&&B.rows){const am=new Map(A.rows.map(r=>[r.start,r])),bm=new Map(B.rows.map(r=>[r.start,r]));for(const line of [...new Set([...am.keys(),...bm.keys()])].sort((x,y)=>x-y)){const x=am.get(line)||null,y=bm.get(line)||null;const kind=!x?'Bのみ':!y?'Aのみ':x.end!==y.end?'境界変更':JSON.stringify(x.cells)!==JSON.stringify(y.cells)?'セル変更':'一致';diff.push({line,a:x,b:y,kind,widthMismatch:!!(x&&x.cells.length!==n||y&&y.cells.length!==n)})}}
+ const candidates=DELIMS.flatMap(d=>[true,false].map(q=>{const p=profile(input,d,q,n);return {delimiter:d,quoted:q,records:p.rows?.length??null,bad:p.bad,error:p.error}}));
+ return {expected:n,A,B,diff,comparable:!!(A.rows&&B.rows),changed:diff.filter(r=>r.kind!=='一致').length,candidates};
+}
+</script><script>
+const $=id=>document.getElementById(id);let report=null;const controls=['source','expected','da','qa','db','qb'];
+function invalidate(){report=null;$('results').hidden=true;$('save').disabled=true;$('error').textContent=''}
+controls.forEach(id=>$(id).addEventListener('input',invalidate));
+function preset(multi){$('source').value=multi?'sku,note,qty\nA01,"一行目\n二行目",3\nA02,"a,b",5':'sku;region,qty\nA01;JP,3\nA02;EU,5';$('expected').value=multi?3:2;$('da').value=multi?',':';';$('db').value=',';$('qa').value='yes';$('qb').value=multi?'no':'yes';invalidate();run()}
+$('sample').onclick=()=>preset(false);$('multi').onclick=()=>preset(true);
+function label(d){return d==='\t'?'タブ':d}function td(tr,text){const el=document.createElement('td');el.textContent=text;tr.append(el);return el}
+function show(r){return r?`${r.start}–${r.end}行 / ${r.cells.length}列\n${JSON.stringify(r.cells)}`:'—'}
+function renderDiff(){const list=report.diff.filter(r=>!$('only').checked||r.kind!=='一致'||r.widthMismatch);$('diff').replaceChildren();for(const r of list){const tr=document.createElement('tr');td(tr,r.line);for(const v of [r.a,r.b]){const el=td(tr,'');const pre=document.createElement('pre');pre.textContent=show(v);el.append(pre)}td(tr,r.kind+(r.widthMismatch?' / 列数不一致':''));$('diff').append(tr)}$('count').textContent=report.comparable?`${list.length} / ${report.diff.length} 開始行を表示`:'一方の解析が失敗したため比較なし'}
+$('only').onchange=()=>{if(report)renderDiff()};
+function run(){invalidate();try{const d=id=>$(id).value==='tab'?'\t':$(id).value;report=audit($('source').value,{d:d('da'),q:$('qa').value==='yes'},{d:d('db'),q:$('qb').value==='yes'},Number($('expected').value));$('stats').replaceChildren();for(const [name,p] of [['A',report.A],['B',report.B]]){const el=document.createElement('div');el.className='profile';el.textContent=p.error?`${name}: 解析失敗 — ${p.error}`:`${name}: ${p.rows.length}レコード / 列数不一致 ${p.bad}件`;$('stats').append(el)}$('verdict').textContent=report.comparable?`開始行ベースの差分 ${report.changed}件`:'比較不能（解析エラー）';$('verdict').className='stats '+(report.comparable&&!report.changed&&!report.A.bad&&!report.B.bad?'good':'bad');$('candidates').replaceChildren();for(const p of report.candidates){const tr=document.createElement('tr');td(tr,label(p.delimiter)+' / '+(p.quoted?'引用あり':'なし'));td(tr,p.records??'—');td(tr,p.bad??'—');td(tr,p.error||(!p.bad?'列数適合':'列数不一致'));$('candidates').append(tr)}renderDiff();$('results').hidden=false;$('save').disabled=false}catch(e){$('error').textContent=e.message}}
+$('run').onclick=run;$('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='dialectrelay-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};preset(false);
+</script></html>
