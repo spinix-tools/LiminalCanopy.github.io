@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VariantFence | キャッシュキー監査</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f6;color:#182c40;font:15px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px 16px 50px}header{background:#18334b;color:white;padding:24px;border-radius:16px}h1{margin:0;font-size:clamp(26px,5vw,42px)}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0}small{color:#526577}header small{color:#b9d9df}section{background:white;border:1px solid #dce4eb;border-radius:14px;padding:18px;margin-top:16px}textarea{width:100%;min-height:220px;resize:vertical;font:13px/1.5 monospace;border:1px solid #a8bac8;border-radius:8px;padding:12px}button{font:inherit;background:#176e70;color:white;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;margin:4px 4px 4px 0}button.alt{background:#e4edf3;color:#18334b}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #d18b25;outline-offset:2px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.panel{border:1px solid #dce4eb;border-radius:10px;padding:12px;min-width:0}label{display:inline-flex;align-items:center;gap:5px;padding:4px 10px 4px 0;overflow-wrap:anywhere}.metric{font-size:27px;font-weight:750}.bad{color:#a33b26}.ok{color:#176e70}.scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:8px;border-bottom:1px solid #dce4eb;text-align:left;overflow-wrap:anywhere}th{background:#f2f5f8;position:sticky;top:0}#error{color:#a33b26;white-space:pre-wrap}pre{white-space:pre-wrap;overflow-wrap:anywhere}footer{margin-top:16px;color:#526577;font-size:13px}[hidden]{display:none!important}
+</style>
+<main><header><small>PUBLIC CONTENT QA / OFFLINE</small><h1>VariantFence</h1><p>キャッシュキー監査 — 配信バリアントの混在と過剰分割を比較</p></header>
+<section><h2>01 / テストケース</h2><p>公開コンテンツの架空ラベルのみ入力。resource は同一ホスト・GETのリソース識別子、variant は期待する配信内容の分類です。values は fields と同じ順序で、文字列または null（属性なし）。</p><textarea id="data" aria-label="ケースJSON" spellcheck="false"></textarea><button id="load">ケースを読み込む</button><button id="sample" class="alt">サンプルに戻す</button><p id="error" role="alert"></p></section>
+<section id="controls" hidden><h2>02 / キー構成</h2><div class="grid"><div class="panel"><strong>現行 / Current</strong><div id="before"></div></div><div class="panel"><strong>変更案 / Candidate</strong><div id="after"></div></div></div><p><small>resource は必ずキーに含まれます。チェックした属性だけを追加します。</small></p><button id="run">比較・全探索</button><button id="save" class="alt" disabled>JSON保存</button></section>
+<section id="report" hidden aria-live="polite"><h2>03 / 比較結果</h2><div id="metrics" class="grid"></div><h2 style="margin-top:18px">推奨構成</h2><p id="recommend"></p><button id="apply" class="alt">推奨を変更案に適用</button><h2 style="margin-top:18px">変更案のグループ</h2><div class="scroll"><table><thead><tr><th>キー (resource, 属性値)</th><th>期待内容</th><th>ケース数</th><th>判定</th></tr></thead><tbody id="groups"></tbody></table></div><h2 style="margin-top:18px">全候補（上位20件）</h2><div class="scroll"><table><thead><tr><th>属性</th><th>混在ペア</th><th>キー数</th><th>余分な分割</th></tr></thead><tbody id="plans"></tbody></table></div></section>
+<footer>入力内の有限ケースを対象とした設計補助。実際のキャッシュヒット率・CDN挙動・セキュリティを保証しません。実URLへのアクセス、Cookie・認証情報・個人情報の収集、外部送信は行いません。</footer></main>
+<script>
+'use strict';
+function validate(raw){
+ if(raw.length>200000)throw Error('入力は20万文字まで');
+ const d=JSON.parse(raw), str=x=>typeof x==='string'&&x.length>0&&x.length<=120;
+ if(!d||!Array.isArray(d.fields)||d.fields.length>8||!d.fields.every(str)||new Set(d.fields).size!==d.fields.length)throw Error('fields: 重複なし、最大8属性');
+ if(!Array.isArray(d.cases)||d.cases.length<1||d.cases.length>300)throw Error('cases: 1〜300件');
+ for(const [i,c] of d.cases.entries())if(!c||!str(c.resource)||!str(c.variant)||!Array.isArray(c.values)||c.values.length!==d.fields.length||!c.values.every(v=>v===null||(typeof v==='string'&&v.length<=120)))throw Error('不正なケース: '+(i+1));
+ return {fields:d.fields,cases:d.cases.map(({resource,variant,values})=>({resource,variant,values}))};
+}
+function bits(mask,n){return Array.from({length:n},(_,i)=>i).filter(i=>mask&(1<<i));}
+function evaluate(d,mask,detail=false){
+ const idx=bits(mask,d.fields.length),map=new Map(),ideal=new Set();let pairs=0;
+ for(const [i,c] of d.cases.entries()){
+  const key=JSON.stringify([c.resource,...idx.map(j=>c.values[j])]);ideal.add(JSON.stringify([c.resource,c.variant]));
+  if(!map.has(key))map.set(key,{key:JSON.parse(key),counts:new Map(),n:0,rows:[]});
+  const g=map.get(key),same=g.counts.get(c.variant)||0;pairs+=g.n-same;g.n++;g.counts.set(c.variant,same+1);if(detail)g.rows.push(i+1);
+ }
+ let mixed=0,split=0;for(const g of map.values()){if(g.counts.size>1)mixed++;split+=g.counts.size;}
+ return {mask,fields:idx.map(i=>d.fields[i]),keys:map.size,mixed,pairs,extra:split-ideal.size,...(detail?{groups:[...map.values()].map(g=>({key:g.key,n:g.n,variants:[...g.counts],rows:g.rows}))}:{})};
+}
+function audit(d,before,after){
+ const plans=Array.from({length:1<<d.fields.length},(_,m)=>({...evaluate(d,m),distance:bits(m^before,d.fields.length).length}));
+ plans.sort((a,b)=>a.pairs-b.pairs||a.keys-b.keys||a.fields.length-b.fields.length||a.distance-b.distance||a.mask-b.mask);
+ return {before:evaluate(d,before,true),after:evaluate(d,after,true),best:plans[0],plans};
+}
+function sampleData(){return {fields:['language','format','campaign'],cases:['ja','en'].flatMap(l=>['html','json'].flatMap(f=>['a','b'].map(c=>({resource:'/catalog',values:[l,f,c],variant:l+'-'+f}))))};}
+/* UI */
+const $=id=>document.getElementById(id);let data,result;
+function clear(){result=null;$('report').hidden=true;$('save').disabled=true;}
+function load(sample=false){clear();$('controls').hidden=true;$('error').textContent='';try{data=validate($('data').value);for(const [id,mask] of [['before',sample?1:0],['after',sample?7:0]]){$(id).replaceChildren();data.fields.forEach((f,i)=>{const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=!!(mask&(1<<i));c.addEventListener('change',clear);l.append(c,document.createTextNode(f));$(id).append(l);});}$('controls').hidden=false;run();}catch(e){$('error').textContent=e.message;}}
+function mask(id){return [...$(id).querySelectorAll('input')].reduce((m,c,i)=>m+(c.checked?1<<i:0),0);}
+function row(body,values){const tr=document.createElement('tr');for(const v of values){const td=document.createElement('td');td.textContent=v;tr.append(td);}body.append(tr);}
+function run(){result=audit(data,mask('before'),mask('after'));$('metrics').replaceChildren();for(const [name,r] of [['現行',result.before],['変更案',result.after]]){const p=document.createElement('div');p.className='panel';const h=document.createElement('strong');h.textContent=name;const m=document.createElement('div');m.className='metric '+(r.pairs?'bad':'ok');m.textContent=r.pairs+' 混在ペア';const t=document.createElement('p');t.textContent=r.keys+' キー / '+r.mixed+' 混在キー / '+r.extra+' 余分な分割';p.append(h,m,t);$('metrics').append(p);}
+ const b=result.best;$('recommend').textContent=(b.pairs?'全候補に混在あり。最少混在候補: ':'入力ケース内で混在なし: ')+(b.fields.join(', ')||'属性なし')+' — '+b.keys+' キー、'+b.pairs+' 混在ペア。';$('apply').disabled=!!b.pairs;
+ $('groups').replaceChildren();for(const g of result.after.groups)row($('groups'),[JSON.stringify(g.key),g.variants.map(([v,n])=>v+' × '+n).join(' / '),g.n,g.variants.length>1?'混在':'単一']);
+ $('plans').replaceChildren();for(const p of result.plans.slice(0,20))row($('plans'),[p.fields.join(', ')||'属性なし',p.pairs,p.keys,p.extra]);$('report').hidden=false;$('save').disabled=false;}
+$('data').addEventListener('input',()=>{clear();$('controls').hidden=true;});$('load').onclick=()=>load();$('sample').onclick=()=>{$('data').value=JSON.stringify(sampleData(),null,2);load(true);};$('run').onclick=run;$('apply').onclick=()=>{const m=result.best.mask;[...$('after').querySelectorAll('input')].forEach((c,i)=>c.checked=!!(m&(1<<i)));run();};$('save').onclick=()=>{if(!result)return;const u=URL.createObjectURL(new Blob([JSON.stringify({input:data,...result},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='variantfence-audit.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};$('sample').click();
+</script></html>
