@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(__dirname+'/index.html','utf8');const ctx=vm.createContext({});vm.runInContext(html.match(/<script id="core">([\s\S]*?)<\/script>/)[1]+'\nthis.api={ranges,stack,corpus,audit,route};',ctx);const {ranges,stack,corpus,audit,route}=ctx.api;
+const plain=x=>JSON.parse(JSON.stringify(x));
+assert.deepEqual(plain(ranges('U+4??, U+1F600, U+41-5A')),[[1024,1279],[128512,128512],[65,90]]);
+for(const bad of ['U+110000','U+5A-41','U+???A','U+','U+FFFFFF','U+41,'])assert.throws(()=>ranges(bad));
+assert.throws(()=>stack('A|*|*\nA|*|*'));assert.throws(()=>corpus('a|\n a|x'));assert.throws(()=>audit(stack('a|*|*'),stack('a|*|*'),corpus('x|')));
+const a=stack('A|*|U+41-43\nB|*|U+1F600'),b=stack('B|*|U+42\nA|U+41|U+41-43\nC|*|U+44');const r=audit(a,b,corpus('P|AABCD😀Z\nQ|B'));
+assert.deepEqual(plain(r.totals),{total:8,lost:2,changed:2,missing:1,recovered:1,same:2});assert.equal(r.rows.find(x=>x.cp===67).reason,'CSS範囲外');assert.equal(r.rows.find(x=>x.cp===128512).reason,'cmap範囲外');
+let seed=12345;const rnd=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n};
+for(let trial=0;trial<400;trial++){const make=()=>Array.from({length:4},(_,i)=>({id:'F'+i,css:Array.from({length:2},()=>{const x=65+rnd(8);return [x,x+rnd(4)]}),cmap:Array.from({length:2},()=>{const x=65+rnd(8);return [x,x+rnd(4)]})}));const s1=make(),s2=make().reverse();const chars=Array.from({length:25},()=>String.fromCharCode(65+rnd(12))).join('');const rep=audit(s1,s2,corpus('P|'+chars));const expected={total:25,lost:0,changed:0,missing:0,recovered:0,same:0};const expand=rs=>new Set(rs.flatMap(([a,b])=>Array.from({length:b-a+1},(_,i)=>a+i)));const lookup=s=>{const map=new Map();for(const f of s){const c=expand(f.cmap);for(const x of expand(f.css))if(c.has(x)&&!map.has(x))map.set(x,f.id)}return map};const m1=lookup(s1),m2=lookup(s2);for(const ch of chars){const x=ch.charCodeAt(0),a=m1.get(x),b=m2.get(x);expected[!a?b?'recovered':'missing':!b?'lost':a===b?'same':'changed']++}assert.deepEqual(plain(rep.totals),expected);for(const row of rep.rows){assert.equal(row.before,m1.get(row.cp)??null);assert.equal(row.after,m2.get(row.cp)??null)}}
+console.log('400 randomized reference comparisons + fixed boundary/validation tests passed');
