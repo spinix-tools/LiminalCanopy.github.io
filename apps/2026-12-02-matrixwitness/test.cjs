@@ -1,0 +1,10 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync(__dirname+'/index.html','utf8').split('<script id="engine">')[1].split('</script>')[0];
+const e=vm.runInNewContext(src+';({parse,scan,hypotheses,diagnose,mask,fmt})');
+const m=e.parse('KK\nKK');assert.equal(e.scan(m,7,{kind:'short',key:0}),15);assert.equal(e.scan(m,7,{kind:'reverse',key:0}),14);assert.equal(e.scan(m,7,{kind:'open',key:0}),6);const d=e.diagnose(m,[{p:1,o:0}]);assert.equal(d.hs.length,2);assert.equal(d.best.p,7);assert.equal(d.best.worst,1);assert.equal(e.diagnose(m,[{p:1,o:0},{p:7,o:14}]).hs[0].kind,'reverse');assert.equal(e.diagnose(m,[{p:1,o:0},{p:7,o:15}]).hs.length,0);assert.equal(e.diagnose(e.parse('K'),[{p:1,o:0}]).best,null);
+for(const s of ['','K.\nK','X','......','.....'])assert.throws(()=>e.parse(s));
+// Independent Floyd-Warshall reachability, all 2x3 chords and hypotheses.
+const n=e.parse('KKK\nKKK');let checks=0;for(const h of e.hypotheses(n))for(let p=0;p<64;p++){const N=n.R+n.C,a=Array.from({length:N},()=>Array(N).fill(false));for(const k of n.keys){if(!(p&(1<<k)))continue;const r=Math.floor(k/n.C),c=n.R+k%n.C,t=h.key===k?h.kind:'ok';if(t==='ok'||t==='short')a[r][c]=true;if(t==='reverse'||t==='short')a[c][r]=true;}for(let k=0;k<N;k++)for(let i=0;i<N;i++)for(let j=0;j<N;j++)a[i][j]||=a[i][k]&&a[k][j];let out=0;for(let r=0;r<n.R;r++)for(let c=0;c<n.C;c++)if(a[r][n.R+c])out|=1<<(r*n.C+c);assert.equal(e.scan(n,p,h),out);checks++;}
+// Independent brute-force next-test score for each possible one-observation state.
+let plans=0;for(const h of e.hypotheses(m))for(let p=1;p<16;p++){const obs=[{p,o:e.scan(m,p,h)}],r=e.diagnose(m,obs);let best=r.hs.length;for(let q=1;q<16;q++){if(q===p||q===15)continue;const counts={};for(const x of r.hs){const o=e.scan(m,q,x);counts[o]=(counts[o]||0)+1;}best=Math.min(best,Math.max(...Object.values(counts)));}assert.equal(r.best?.worst??r.hs.length,best);plans++;}
+const big=e.parse('KKKKK\nKKKKK\nKKKKK\nKKKKK\nKKKKK');assert.equal(e.diagnose(big,[]).hs.length,76);console.log(`PASS: fixed 9, invalid 5, reachability ${checks}, minimax ${plans}, 5x5 limit`);
