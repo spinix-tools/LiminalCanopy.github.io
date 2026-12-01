@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HoopRelay | 刺しゅう枠リレー</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f1e9;color:#233b35;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px}header{border-bottom:2px solid #235c50;margin-bottom:20px}h1{font-size:clamp(28px,5vw,44px);margin:0}h2{font-size:19px;margin:0 0 12px}small{color:#49645c}section{background:white;border:1px solid #d8dfd7;border-radius:12px;padding:18px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px}label{display:block;font-size:14px;font-weight:600}input,textarea,button{font:inherit}input,textarea{display:block;width:100%;padding:9px;border:1px solid #a4b6ab;border-radius:6px;background:#fff;color:inherit}textarea{min-height:140px;font-family:monospace}button{background:#235c50;color:white;border:0;padding:9px 15px;border-radius:7px;margin:6px 6px 0 0;cursor:pointer}button.secondary{background:#e6ede7;color:#23483c}button:disabled{opacity:.45;cursor:default}svg{width:100%;height:auto;display:block}#status{white-space:pre-wrap}#result{overflow-wrap:anywhere}.scroll{overflow:auto;max-height:340px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:8px;border-bottom:1px solid #e0e5df;text-align:left}th{background:#e6ede7;position:sticky;top:0}.stat{font-size:28px;font-weight:700}p{margin:8px 0}@media(max-width:480px){main{padding:12px}section{padding:12px}}@media print{button,#inputs{display:none}.scroll{max-height:none;overflow:visible}section{break-inside:avoid}}
+</style><main><header><small>HOOPRELAY / EMBROIDERY PREFLIGHT</small><h1>刺しゅう枠リレー</h1><p>長い帯状の図案を、モチーフを切らずに最少の枠移動で縫うための計画表。</p></header>
+<section id="inputs"><h2>1. 条件 / Setup</h2><div class="grid"><label>作業範囲の横幅 mm<input id="length" type="number" value="360" min="1" max="1500"></label><label>刺しゅう可能幅 mm<input id="width" type="number" value="100" min="1" max="500"></label><label>左右の余白 各mm<input id="margin" type="number" value="5" min="0"></label><label>有効範囲の最小重なり mm<input id="overlap" type="number" value="20" min="0"></label></div><p><small>縦方向は全モチーフが同一の刺しゅう可能範囲に収まる前提。枠の外寸ではなく機械の刺しゅう可能幅を指定。すべて整数mm。</small></p><label for="motifs">モチーフの左端,右端（1行1件、左端の昇順）</label><textarea id="motifs" spellcheck="false">15,45
+55,90
+110,145
+160,190
+215,250
+285,325</textarea><button id="run">最少枠数を計算</button><button id="sample" class="secondary">サンプルに戻す</button></section>
+<section><h2>2. 計画 / Plan</h2><p id="status" role="status" aria-live="polite"></p><div id="result"></div><button id="save" disabled>JSON保存</button><button id="print" class="secondary" disabled>印刷</button></section><small>計画値のみ。布の伸縮、実機の枠位置、縦寸法、縫い順の妥当性、重なり内の印付けの可否は別途確認してください。機械用刺しゅうデータは生成しません。入力の送信・保存なし。</small></main>
+<script id="core">
+function plan({length:L,width:W,margin:M,overlap:O,motifs:A}){
+ if(![L,W,M,O].every(Number.isInteger)||L<1||L>1500||W<1||W>500||W>L||M<0||2*M>=W||O<0||O>=W-2*M||!Array.isArray(A)||!A.length||A.length>60)throw Error('寸法・件数の範囲を確認してください（最大1500mm、幅500mm、60件）。');
+ const n=A.length,U=W-2*M,S=U-O,X=L-W;
+ A.forEach((a,i)=>{if(!Array.isArray(a)||a.length!==2||!a.every(Number.isInteger)||a[0]<0||a[1]>L||a[0]>=a[1]||(i&&a[0]<A[i-1][0]))throw Error('モチーフ '+(i+1)+' の座標・順序を確認してください。');});
+ const advance=(x,p)=>{while(p<n&&A[p][0]>=x+M&&A[p][1]<=x+W-M)p++;return p;};
+ const d=Array.from({length:X+1},()=>Array(n+1).fill(Infinity)),prev=Array.from({length:X+1},()=>Array(n+1).fill(null));
+ let end=null,best=Infinity;
+ for(let x=0;x<=X;x++){
+  const q=advance(x,0);if(q){d[x][q]=1;prev[x][q]=[-1,0];}
+  for(let p=1;p<n;p++){
+   if(A[p][0]<x+M)continue;
+   let v=Infinity,y0=-1;for(let y=Math.max(0,x-S);y<x;y++)if(d[y][p]<v){v=d[y][p];y0=y;}
+   const k=advance(x,p);if(v+1<d[x][k]){d[x][k]=v+1;prev[x][k]=[y0,p];}
+  }
+  if(d[x][n]<best){best=d[x][n];end=x;}
+ }
+ if(end===null)return null;
+ const frames=[];let x=end,p=n;while(x>=0){const [y,k]=prev[x][p];frames.push({x,usable:[x+M,x+W-M],motifs:Array.from({length:p-k},(_,i)=>k+i+1),overlap:y<0?null:U-(x-y)});x=y;p=k;}
+ frames.reverse();return {count:frames.length,bridges:frames.filter(f=>!f.motifs.length).length,frames};
+}
+</script><script>
+const $=id=>document.getElementById(id);let report=null;const ids=['length','width','margin','overlap'];
+function clear(){report=null;$('result').replaceChildren();$('save').disabled=$('print').disabled=true;$('status').textContent='条件を変更しました。再計算してください。';}
+function run(){clear();try{const c=Object.fromEntries(ids.map(id=>[id,$(id).value===''?NaN:Number($(id).value)]));c.motifs=$('motifs').value.trim().split(/\r?\n/).map(s=>s.split(',').map(v=>v.trim()===''?NaN:Number(v)));const r=plan(c);if(!r){$('status').textContent='成立不能：余白・幅・作業範囲・重なり条件を見直してください。';return;}report={input:c,plan:r};$('status').textContent=`${r.count} 枠 / 枠移動 ${r.count-1} 回 / 位置合わせ専用 ${r.bridges} 枠`;const scale=680/c.length, h=80+r.count*34,parts=[`<svg viewBox="0 0 720 ${h}" role="img" aria-label="モチーフと刺しゅう枠の配置"><text x="20" y="15" font-size="12">0 mm</text><text x="700" y="15" text-anchor="end" font-size="12">${c.length} mm</text>`];c.motifs.forEach(([a,b],i)=>parts.push(`<rect x="${20+a*scale}" y="25" width="${(b-a)*scale}" height="23" rx="3" fill="#c9aa66"/><text x="${20+(a+b)/2*scale}" y="40" text-anchor="middle" font-size="11">${i+1}</text>`));r.frames.forEach((f,i)=>{const y=60+i*34;parts.push(`<rect x="${20+f.x*scale}" y="${y}" width="${c.width*scale}" height="25" fill="none" stroke="#668478"/><rect x="${20+f.usable[0]*scale}" y="${y+3}" width="${(c.width-2*c.margin)*scale}" height="19" fill="${f.motifs.length?'#8bc0ad':'#d9dbd6'}"/><text x="${20+f.x*scale+4}" y="${y+17}" font-size="12">${i+1}</text>`);});parts.push('</svg><div class="scroll"><table><thead><tr><th>枠</th><th>左端 mm</th><th>有効範囲 mm</th><th>モチーフ</th><th>重なり mm</th></tr></thead><tbody>');r.frames.forEach((f,i)=>parts.push(`<tr><td>${i+1}</td><td>${f.x}</td><td>${f.usable.join('–')}</td><td>${f.motifs.join(', ')||'位置合わせ専用'}</td><td>${f.overlap??'—'}</td></tr>`));parts.push('</tbody></table></div>');$('result').innerHTML=parts.join('');$('save').disabled=$('print').disabled=false;}catch(e){$('status').textContent=e.message;}}
+$('run').onclick=run;$('sample').onclick=()=>{[360,100,5,20].forEach((v,i)=>$(ids[i]).value=v);$('motifs').value='15,45\n55,90\n110,145\n160,190\n215,250\n285,325';run();};[...ids,'motifs'].forEach(id=>$(id).addEventListener('input',clear));$('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='hooprelay-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};$('print').onclick=()=>window.print();run();
+</script></html>
