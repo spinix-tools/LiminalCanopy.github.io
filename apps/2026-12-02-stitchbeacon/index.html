@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StitchBeacon | 刺繍位置の再発見</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f0e8;color:#25372f;font:16px/1.6 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:24px 16px 48px}header{padding:24px 0}h1{font-size:clamp(30px,5vw,52px);letter-spacing:-.045em;margin:0}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0}small,.muted{color:#52665a} .eyebrow{font-size:12px;font-weight:700;letter-spacing:.15em;color:#376f61}.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel{min-width:0;background:#fffdf8;border:1px solid #d8d8cc;border-radius:16px;padding:20px;margin-bottom:16px}label{display:block;font-weight:650;margin:10px 0 4px}textarea,input,select,button{font:inherit}textarea{display:block;width:100%;resize:vertical;min-height:115px;padding:10px;border:1px solid #9baaa0;border-radius:8px;font:15px/1.45 monospace;background:#fff;color:#25372f}input,select{max-width:100%;padding:7px;border:1px solid #9baaa0;border-radius:8px;background:white;color:#25372f}button{border:1px solid #3d7564;border-radius:9px;background:#286653;color:white;padding:9px 14px;cursor:pointer;font-weight:650}button.secondary{background:transparent;color:#286653}button:disabled{opacity:.45;cursor:default}button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #d39b4e;outline-offset:2px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}.metric{background:#e8eee6;padding:12px;border-radius:10px;min-width:0}.metric strong{display:block;font-size:25px;line-height:1.2}.metric small{font-size:12px}.visual{overflow:auto;max-height:480px;border:1px solid #d8d8cc;border-radius:8px;background:#faf8f2}canvas{display:block;image-rendering:pixelated;max-width:none}.notice{padding:12px;background:#f4e6ca;border-radius:8px;margin:12px 0}.error{color:#a12f25;font-weight:650}.scroll{overflow:auto;max-height:320px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px;border-bottom:1px solid #e5e4da}td button{padding:3px 8px;font-size:13px}#result[hidden]{display:none}#answer{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}footer{font-size:13px;color:#52665a}@media(max-width:720px){.layout{grid-template-columns:1fr}.panel{padding:14px}.metric{padding:8px}.metric strong{font-size:20px}main{padding:12px}}
+</style><main>
+<header><div class="eyebrow">STITCHBEACON / CRAFT RECOVERY LAB</div><h1>刺繍位置の再発見</h1><p>図案と、布の上で確認できた色の配置を照合。位置候補と次に確認すべきマスを計算します。</p><small>ブラウザ内完結 · 無登録 · 外部通信なし</small></header>
+<div class="layout"><section class="panel"><h2>01　図案を入力</h2><label for="chart">図案（最大80行×80列）</label><textarea id="chart" rows="11" spellcheck="false"></textarea><p class="muted">A〜Z = 色記号、. = 図案上の空白。1行ずつ、同じ列数で入力します。</p></section><section class="panel"><h2>02　布で確認した部分</h2><label for="obs">観察窓（最大9行×9列）</label><textarea id="obs" rows="5" spellcheck="false"></textarea><p class="muted">? = 未確認（未刺繍も原則 ?）。. は図案上で空白と確認できた場合のみ。向きとマス間隔を図案に合わせてください。</p><label for="tol">許容する記号の不一致数（0〜3）</label><input id="tol" type="number" min="0" max="3" value="0"><div class="actions"><button id="run">候補を検索</button><button id="reset" class="secondary">サンプルに戻す</button></div><p id="error" role="alert" class="error"></p></section></div>
+<section id="result" hidden><div class="panel"><h2>03　検索結果</h2><div class="metrics"><div class="metric"><small>条件内の候補</small><strong id="count"></strong></div><div class="metric"><small>最少不一致数</small><strong id="best"></strong></div><div class="metric"><small>確認済みマス</small><strong id="known"></strong></div></div><div id="status" role="status"></div><div class="notice" id="next"></div><div id="answer"></div><div class="actions"><button id="save" class="secondary">結果JSONを保存</button></div></div>
+<div class="layout"><section class="panel"><h2>図案上の候補</h2><p class="muted">緑枠：条件内の窓の左上位置（候補一覧で選択すると窓全体を橙枠で表示）。</p><div class="visual"><canvas id="map" aria-label="候補位置の図"></canvas></div></section><section class="panel"><h2>候補一覧</h2><p class="muted">座標は左上から1始まり。最大100件表示、JSONには全件を含みます。</p><div class="scroll"><table><thead><tr><th>行</th><th>列</th><th>不一致</th><th>確認</th></tr></thead><tbody id="rows"></tbody></table></div><p id="detail" aria-live="polite"></p></section></div></section>
+<footer>単純な記号照合モデルです。未刺繍の空白、布の伸縮、回転、鏡像、行列ずれ、色の判別ミスなどは自動補正しません。候補が1件でも原図と布を照合してください。</footer></main>
+<script id="core">
+function parseGrid(text,max,observation=false){
+ const rows=text.trim().split(/\r?\n/).map(s=>s.trim().toUpperCase());
+ const re=observation?/^[A-Z.?]+$/:/^[A-Z.]+$/;
+ if(!rows[0]||rows.length>max||rows[0].length>max||rows.some(s=>s.length!==rows[0].length||!re.test(s)))throw Error('記号、行・列数、上限を確認してください。');
+ return rows;
+}
+function solve(chart,obs,tol){
+ if(!Number.isInteger(tol)||tol<0||tol>3)throw Error('許容数は0〜3の整数です。');
+ const h=obs.length,w=obs[0].length,H=chart.length,W=chart[0].length;
+ if(h>H||w>W)throw Error('観察窓は図案より小さくしてください。');
+ const known=[],unknown=[],symbols=[...new Set(chart.join(''))].sort();
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)(obs[y][x]==='?'?unknown:known).push([y,x]);
+ if(!known.length)throw Error('確認済み記号を1つ以上入力してください。');
+ const candidates=[];let min=Infinity;
+ for(let r=0;r<=H-h;r++)for(let c=0;c<=W-w;c++){
+  let d=0;for(const [y,x] of known)if(chart[r+y][c+x]!==obs[y][x])d++;
+  min=Math.min(min,d);if(d<=tol)candidates.push({r,c,d});
+ }
+ candidates.sort((a,b)=>a.d-b.d||a.r-b.r||a.c-b.c);
+ let next=null;
+ if(candidates.length>1)for(const [y,x] of unknown){
+  const counts=Object.fromEntries(symbols.map(s=>[s,0]));let slack=0;
+  for(const p of candidates){if(p.d<tol)slack++;else counts[chart[p.r+y][p.c+x]]++;}
+  for(const s of symbols)counts[s]+=slack;
+  const worst=Math.max(...Object.values(counts));
+  if(!next||worst<next.worst)next={y,x,worst,counts};
+ }
+ return {candidates,min,known:known.length,next,symbols,windows:(H-h+1)*(W-w+1)};
+}
+</script><script>
+const $=id=>document.getElementById(id);
+const sample=['..AB...AB...','..BC...BD...','..CA...CA...','DD...CC...AA','..AB...AB...','..BC...BC...','..DA...CA...','CC...DD...BB'];
+let state=null,selected=null;
+function reset(){ $('chart').value=sample.join('\n');$('obs').value='A??\nB??\n???';$('tol').value='0';run(); }
+function invalidate(){state=null;selected=null;$('result').hidden=true;$('error').textContent='';}
+function run(){invalidate();try{const chart=parseGrid($('chart').value,80),obs=parseGrid($('obs').value,9,true);if($('tol').value.trim()==='')throw Error('許容数を入力してください。');const tol=Number($('tol').value),data=solve(chart,obs,tol);state={chart,obs,tol,...data};render();}catch(e){$('error').textContent=e.message;}}
+function render(){const s=state,n=s.candidates.length;$('result').hidden=false;$('count').textContent=n;$('best').textContent=s.min;$('known').textContent=s.known;$('status').textContent=n===0?'一致候補なし。観察記号・向き・許容数を見直してください。':n===1?'条件内で唯一の候補です。実物で確認してください。':`${s.windows}箇所中 ${n} 箇所が条件内です。`;const q=s.next;$('next').textContent=q?`次の確認候補：観察窓の ${q.y+1} 行 ${q.x+1} 列。現在 ${n} 件 → 最悪 ${q.worst} 件（同じ許容数で再検索）。${q.worst===n?' この条件では1マスだけでの確実な絞り込みはできません。':''}`:n>1?'未確認マスがありません。窓を広げて再検索してください。':'追加確認の提案はありません。';$('answer').replaceChildren();if(q){for(const sym of s.symbols){const b=document.createElement('button');b.className='secondary';b.textContent=`${sym} → ${q.counts[sym]}件`;b.onclick=()=>{const a=s.obs.slice();a[q.y]=a[q.y].slice(0,q.x)+sym+a[q.y].slice(q.x+1);$('obs').value=a.join('\n');run();};$('answer').append(b);}}
+ $('rows').replaceChildren();for(const p of s.candidates.slice(0,100)){const tr=document.createElement('tr');for(const v of [p.r+1,p.c+1,p.d]){const td=document.createElement('td');td.textContent=v;tr.append(td);}const td=document.createElement('td'),b=document.createElement('button');b.className='secondary';b.textContent='表示';b.onclick=()=>choose(p);td.append(b);tr.append(td);$('rows').append(tr);}selected=s.candidates[0]||null;choose(selected);}
+function choose(p){selected=p;const s=state;$('detail').textContent=p?`選択：${p.r+1}行 ${p.c+1}列。不一致 ${p.d} マス。`:'';draw();}
+function draw(){const s=state,cv=$('map'),cell=24,H=s.chart.length,W=s.chart[0].length;cv.width=W*cell;cv.height=H*cell;const ctx=cv.getContext('2d'),palette=['#dce7dc','#f3d9ad','#c3dbe3','#e4c8d2','#ddd2ee'];ctx.font='13px monospace';ctx.textAlign='center';ctx.textBaseline='middle';for(let r=0;r<H;r++)for(let c=0;c<W;c++){const a=s.chart[r][c];ctx.fillStyle=a==='.'?'#faf8f2':palette[(a.charCodeAt(0)-65)%palette.length];ctx.fillRect(c*cell,r*cell,cell,cell);ctx.strokeStyle='#c7cbbf';ctx.lineWidth=1;ctx.strokeRect(c*cell+.5,r*cell+.5,cell,cell);ctx.fillStyle='#263b30';ctx.fillText(a,c*cell+cell/2,r*cell+cell/2);}for(const p of s.candidates){ctx.strokeStyle='#20775a';ctx.lineWidth=2;ctx.strokeRect(p.c*cell+2,p.r*cell+2,cell-4,cell-4);}if(selected){ctx.strokeStyle='#c66b24';ctx.lineWidth=3;ctx.strokeRect(selected.c*cell+1.5,selected.r*cell+1.5,s.obs[0].length*cell-3,s.obs.length*cell-3);}}
+$('run').onclick=run;$('reset').onclick=reset;for(const id of ['chart','obs','tol'])$(id).addEventListener('input',invalidate);$('save').onclick=()=>{if(!state)return;const s=state,report={...s,candidates:s.candidates.map(p=>({row:p.r+1,column:p.c+1,mismatches:p.d})),next:s.next?{row:s.next.y+1,column:s.next.x+1,worst:s.next.worst,counts:s.next.counts}:null};const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='stitchbeacon.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};reset();
+</script></html>
