@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>BellCover | 欠席リハーサル</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f0e9;color:#203c39;font:16px/1.65 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 48px}header{background:#173e3b;color:#fff;padding:24px;border-radius:16px}header p{margin:0;color:#cce4db}h1{margin:6px 0;font-size:clamp(28px,5vw,44px);line-height:1.2}h2{font-size:19px;margin:0 0 10px}small{font-size:13px}section,details{background:white;border:1px solid #d6ded7;border-radius:12px;padding:16px;margin-top:14px}.inputs{display:grid;grid-template-columns:1fr 1fr;gap:14px}.inputs section{min-width:0}label{display:block;font-weight:700}textarea{width:100%;min-height:160px;border:1px solid #a6b7af;border-radius:8px;padding:10px;font:15px/1.6 monospace;resize:vertical;color:#203c39;background:#fbfcfa}button{font:inherit;font-weight:700;cursor:pointer;border:1px solid #1c5951;border-radius:8px;padding:9px 15px;background:#1c5951;color:white}button.alt{background:white;color:#1c5951}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{padding:10px;background:#edf3ee;border-radius:8px}.stat b{display:block;font-size:27px}.ok{color:#176347}.bad{color:#a63c28}summary{cursor:pointer;font-weight:700}table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}td,th{text-align:left;padding:7px 4px;border-bottom:1px solid #e1e6df;overflow-wrap:anywhere}th{font-size:13px}p{margin:8px 0}.muted{color:#526761;font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere}footer{margin-top:20px;font-size:13px;color:#526761}@media(max-width:650px){.inputs{grid-template-columns:1fr;gap:0}.stat b{font-size:23px}.stat{font-size:12px}}@media print{header{background:white;color:black}header p{color:black}.inputs,.actions,footer{display:none}details{break-inside:avoid}}
+</style><main><header><small>ENSEMBLE / PREFLIGHT 01</small><h1>BellCover</h1><p>誰か一人が欠席しても、今の担当を崩さず演奏できる？</p></header><div class="inputs"><section><h2>01 / 現在の担当</h2><label for="owners">1行につき1人（上限 / 同時打音数 音名…）</label><p class="muted">例：3/2 C4 D4。最大8人、各5音まで。音名は A–G、#、0–8。氏名は入力不要。</p><textarea id="owners" spellcheck="false">3/2 C4 D4
+3/2 E4 F4
+3/2 G4 A4</textarea></section><section><h2>02 / 打音イベント</h2><label for="events">1行につき同時に鳴らす音</label><p class="muted">同時打音を空白区切りで入力。休符は -。最大200行・全体16音。音価や持ち替え時間は扱いません。</p><textarea id="events" spellcheck="false">C4 E4 G4
+D4 F4 A4
+C4 D4 E4
+G4 A4 F4
+C4 G4
+E4 A4</textarea></section></div><div class="actions"><button id="run">全員の欠席ケースを検査</button><button class="alt" id="sample">サンプルに戻す</button><button class="alt" id="save" disabled>JSON保存</button><button class="alt" id="print" disabled>印刷</button></div><section id="result" aria-live="polite"><p>担当と打音を入力して検査してください。</p></section><footer>各欠席ケースは独立した計画です。現存メンバーの担当は固定し、欠席者のベルのみ移します。打音数のモデルは実際の演奏可否を保証しません。入力・計算は端末内のみ。</footer></main>
+<script id="core">
+'use strict';
+function parse(owners,events){
+ const lines=s=>s.trim().split(/\r?\n/).map(v=>v.trim()).filter(Boolean), notes=s=>s.split(/\s+/), valid=n=>/^[A-G]#?[0-8]$/.test(n);
+ const people=lines(owners).map((s,i)=>{let [spec,...bells]=notes(s),m=/^([1-5])\/([12])$/.exec(spec);if(!m||bells.length>+m[1]||bells.some(n=>!valid(n)))throw Error('担当 '+(i+1)+' 行目の形式・上限を確認してください。');return {cap:+m[1],hands:+m[2],bells};});
+ if(people.length<2||people.length>8)throw Error('2〜8人で入力してください。');
+ const all=people.flatMap(p=>p.bells);if(!all.length||all.length>16||new Set(all).size!==all.length)throw Error('全体1〜16音・各音の担当は一人だけにしてください。');
+ const chords=lines(events).map((s,i)=>{const a=s==='-'?[]:notes(s);if(a.some(n=>!all.includes(n))||new Set(a).size!==a.length)throw Error('打音 '+(i+1)+' 行目に未割当音・重複があります。');return a;});
+ if(!chords.length||chords.length>200)throw Error('打音は1〜200行です。');return {people,chords};
+}
+function analyze({people,chords}){
+ const uses=new Map(people.flatMap(p=>p.bells.map(b=>[b,[]])));chords.forEach((a,i)=>a.forEach(b=>uses.get(b).push(i)));
+ const baseline=people.map(p=>{let hits=chords.map(a=>a.filter(b=>p.bells.includes(b)).length);return {hits,load:hits.reduce((a,b)=>a+b,0)};});
+ const conflicts=baseline.flatMap((p,i)=>p.hits.flatMap((v,j)=>v>people[i].hands?[{person:i,event:j,count:v}]:[]));if(conflicts.length)return {conflicts,scenarios:[]};
+ const scenarios=people.map((gone,g)=>{
+  const ids=people.map((_,i)=>i).filter(i=>i!==g), moved=[...gone.bells].sort((a,b)=>uses.get(b).length-uses.get(a).length||a.localeCompare(b));
+  const state=ids.map(i=>({person:i,bells:[...people[i].bells],hits:[...baseline[i].hits],load:baseline[i].load}));let best=null,visited=0;
+  if(state.reduce((s,p)=>s+people[p.person].cap-p.bells.length,0)<moved.length)return {gone:g,ok:false,reason:'残る担当者の保有枠が不足',visited};
+  const impossible=chords.findIndex(a=>a.length>ids.reduce((s,i)=>s+people[i].hands,0));if(impossible>=0)return {gone:g,ok:false,reason:'同時打音 '+(impossible+1)+' 行目の手数が不足',visited};
+  function visit(k){visited++;if(k===moved.length){const loads=state.map(p=>p.load),peak=Math.max(...loads),square=loads.reduce((s,v)=>s+v*v,0);if(!best||peak<best.peak||peak===best.peak&&square<best.square)best={peak,square,assignments:state.map(p=>({person:p.person,bells:[...p.bells],load:p.load,peak:Math.max(...p.hits)}))};return;}
+   const b=moved[k],ev=uses.get(b);for(const p of state){const spec=people[p.person];if(p.bells.length>=spec.cap||ev.some(i=>p.hits[i]>=spec.hands))continue;p.bells.push(b);p.load+=ev.length;ev.forEach(i=>p.hits[i]++);visit(k+1);ev.forEach(i=>p.hits[i]--);p.load-=ev.length;p.bells.pop();}
+  }visit(0);return best?{gone:g,ok:true,visited,...best}:{gone:g,ok:false,visited,reason:'固定担当と上限の組合せでは成立しない（全探索）'};
+ });return {conflicts,scenarios};
+}
+</script><script>
+'use strict';const $=id=>document.getElementById(id), owners=$('owners'),events=$('events'),out=$('result');const example=[owners.value,events.value];let report=null;
+function el(tag,t,parent,cls){const e=document.createElement(tag);if(t!==null)e.textContent=t;if(cls)e.className=cls;parent.append(e);return e;}
+function invalidate(){report=null;$('save').disabled=$('print').disabled=true;out.textContent='入力が変更されました。再検査してください。';}
+function run(){invalidate();out.textContent='';try{const input=parse(owners.value,events.value),r=analyze(input);if(r.conflicts.length){el('h2','元の担当が成立していません',out,'bad');for(const c of r.conflicts)el('p',`担当 ${c.person+1} / 打音 ${c.event+1}: ${c.count}音（上限${input.people[c.person].hands}）`,out);return;}
+ report={input,...r};const good=r.scenarios.filter(s=>s.ok).length;el('h2','03 / 欠席耐性レポート',out);const stats=el('div',null,out,'stats');for(const [n,v] of [['成立',good],['不成立',r.scenarios.length-good],['全ケース',r.scenarios.length]]){const t=el('div',n,stats,'stat');el('b',String(v),t);}el('p','各ケースを開くと担当表を確認できます。負担は総打音数の最大値、次に二乗和を最小化します。',out,'muted');
+ for(const s of r.scenarios){const d=el('details',null,out);d.open=true;el('summary',`担当 ${s.gone+1} が欠席：${s.ok?'成立':'不成立'}`,d,s.ok?'ok':'bad');if(!s.ok){el('p',s.reason,d);continue;}const tab=el('table',null,d),h=el('tr',null,el('thead',null,tab));for(const v of ['担当','継続 / 追加音','総打音 / 最大同時'])el('th',v,h);const body=el('tbody',null,tab);for(const p of s.assignments){const tr=el('tr',null,body),old=input.people[p.person].bells,added=p.bells.filter(b=>!old.includes(b));el('td',String(p.person+1),tr);el('td',`${old.join(' ')||'—'} / +${added.join(' ')||'—'}`,tr);el('td',`${p.load} / ${p.peak}`,tr);}el('p',`最大打音負担 ${s.peak}・探索ノード ${s.visited}`,d,'muted');} $('save').disabled=$('print').disabled=false;
+ }catch(e){el('p',e.message,out,'bad');}}
+owners.addEventListener('input',invalidate);events.addEventListener('input',invalidate);$('run').onclick=run;$('sample').onclick=()=>{[owners.value,events.value]=example;run();};$('print').onclick=()=>window.print();$('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='bellcover-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};run();
+</script></html>
