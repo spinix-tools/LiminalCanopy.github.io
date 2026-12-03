@@ -17,6 +17,14 @@
    (wav2) 44.1 kHz WAV parsed directly: true rate, original sample
         counts, +173 offset still exact at that rate
    (wav3) parser decodes 16/24/32-bit PCM and 32-bit float correctly
+   Round-3 review checks (2026-12-04):
+   (xf3) crossfade peak: in-phase overlap with original peak 0.90 —
+        equal-power weights would overshoot to ~1.273; the constant-sum
+        preview peak must stay <= the original peak, and its max
+        junction/wrap step <= the raw seam step
+   (fb1) decoder-fallback rate simulation: 48000 samples decoded from a
+        44100 Hz file are 1.000 s at the DECODED rate (not 1.088 s), and
+        offset milliseconds are computed at the decoded rate too
 */
 const fs = require("fs");
 const path = require("path");
@@ -26,7 +34,7 @@ const m = html.match(/\/\*CORE-START\*\/([\s\S]*?)\/\*CORE-END\*\//);
 if (!m) { console.error("CORE markers not found"); process.exit(1); }
 const mod = { exports: {} };
 new Function("module", "exports", m[1])(mod, mod.exports);
-const { analyzeChannel, applyLoopCrossfade, parseWav } = mod.exports;
+const { analyzeChannel, applyLoopCrossfade, parseWav, durationSeconds } = mod.exports;
 
 const SR = 48000;
 let failures = 0;
@@ -182,6 +190,68 @@ let caseB;
   for (let i = 0; i + 1 < xf.length; i++) maxJunction = Math.max(maxJunction, Math.abs(xf[i + 1] - xf[i]));
   check("(xf2) new preview: max junction/wrap step <= raw seam step", maxJunction <= rawStep,
     "maxJunction=" + maxJunction.toFixed(4) + " raw=" + rawStep.toFixed(3));
+}
+
+// (xf3) Crossfade peak overshoot, the round-3 reviewer's scenario: the
+// tail region is IDENTICAL to the head region (a loop fading into itself
+// is correlated, here perfectly in phase), shaped as a half-sine bump
+// peaking at 0.90 at the fade midpoint. Equal-power weights sum to
+// sqrt(2) there, so the old weights would push the peak to ~1.273
+// (+2.09 dBFS) — above the original material. Constant-sum (linear)
+// weights make every preview sample a convex combination of original
+// samples, so the peak cannot exceed the original 0.90.
+{
+  const N = 8192, C = 512;
+  const d = new Float32Array(N);
+  const s = function (i) { return 0.9 * Math.sin(Math.PI * i / C); };
+  for (let i = 0; i < C; i++) d[i] = s(i);          // head: bump 0 -> 0.90 -> ~0
+  // middle stays 0 (the bump starts and ends near 0, so those joins are small)
+  for (let i = 0; i < C; i++) d[N - C + i] = s(i);  // tail: identical, in phase
+  let peak = 0; for (const v of d) peak = Math.max(peak, Math.abs(v));
+  const rawStep = Math.abs(d[N - 1] - d[0]);
+  // Equal-power reconstruction (the round-2 weights), for contrast.
+  const ep = new Float32Array(N - C);
+  for (let i = 0; i < C; i++) {
+    const tt = (i + 0.5) / C;
+    ep[i] = d[N - C + i] * Math.cos(tt * Math.PI / 2) + d[i] * Math.sin(tt * Math.PI / 2);
+  }
+  for (let i = C; i < N - C; i++) ep[i] = d[i];
+  let epPeak = 0; for (const v of ep) epPeak = Math.max(epPeak, Math.abs(v));
+  check("(xf3) scenario is the reviewer's (in-phase, equal-power peak ~1.273)",
+    peak > 0.899 && peak < 0.901 && epPeak > 1.27 && epPeak < 1.28,
+    "origPeak=" + peak.toFixed(3) + " equalPowerPeak=" + epPeak.toFixed(3));
+  const xf = applyLoopCrossfade(d, C);
+  let xfPeak = 0; for (const v of xf) xfPeak = Math.max(xfPeak, Math.abs(v));
+  check("(xf3) constant-sum preview: peak never exceeds the original peak",
+    xfPeak <= peak + 1e-6, "previewPeak=" + xfPeak.toFixed(6) + " origPeak=" + peak.toFixed(6));
+  let maxJunction = Math.abs(xf[0] - xf[xf.length - 1]); // wrap
+  for (let i = 0; i + 1 < xf.length; i++) maxJunction = Math.max(maxJunction, Math.abs(xf[i + 1] - xf[i]));
+  check("(xf3) constant-sum preview: max junction/wrap step <= raw seam step",
+    maxJunction <= rawStep + 1e-6, "maxJunction=" + maxJunction.toFixed(6) + " raw=" + rawStep.toFixed(6));
+}
+
+// (fb1) Decoder-fallback simulation: a 44100 Hz file decoded by the
+// browser at 48000 Hz. The held samples are at the DECODED rate, so all
+// times must use it: 48000 decoded samples are 1.000 s (dividing by the
+// file rate would say 1.088 s), and an offset's milliseconds likewise
+// come from the decoded rate, not the file rate.
+{
+  const fileRate = 44100, decRate = 48000;
+  const wrong = durationSeconds(decRate, fileRate); // the old pairing
+  check("(fb1) scenario: decoded counts at the file rate would say ~1.088 s",
+    wrong > 1.08 && wrong < 1.09, "wrongPairing=" + wrong.toFixed(3));
+  check("(fb1) fallback: duration uses the decoded rate (1.000 s)",
+    Math.abs(durationSeconds(decRate, decRate) - 1) < 1e-12,
+    "seconds=" + durationSeconds(decRate, decRate).toFixed(3));
+  const P = 16384, N = P + SHIFT;
+  const dec = new Float32Array(N);
+  for (let j = 0; j < N; j++) dec[j] = periodic(P, j);
+  const r = analyzeChannel(dec, decRate, {});
+  check("(fb1) fallback: offset ms uses the decoded rate, not the file rate",
+    r.offset === SHIFT && Math.abs(r.offsetMs - SHIFT / decRate * 1000) < 0.01 &&
+    Math.abs(r.offsetMs - SHIFT / fileRate * 1000) > 0.1,
+    "offset=" + r.offset + " offsetMs=" + r.offsetMs.toFixed(3) +
+    " (decoded-rate " + (SHIFT / decRate * 1000).toFixed(3) + ", file-rate " + (SHIFT / fileRate * 1000).toFixed(3) + ")");
 }
 
 // WAV builder for parser tests (16/24/32-bit PCM, 32-bit float).

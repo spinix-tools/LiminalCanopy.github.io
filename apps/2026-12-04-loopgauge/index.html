@@ -116,7 +116,7 @@
     <li data-i18n="limit1">WAVは原則としてファイル本来のサンプルレートのまま読みます（ブラウザのデコーダによるリサンプルなし）。段差は実測です。対応できない形式だけブラウザのデコーダに頼り、その場合はサンプル数が推定になる旨を表示します。</li>
     <li data-i18n="limit2">ずれ推定は「本来の周期がファイルより短い」場合（長く切りすぎ）を、頭の波形と末尾側の波形の突き合わせで探します。±2048サンプルまで。報告するのは、続きが32サンプル以上一致し、かつ切った後の段差が実際に半分以下になる候補だけです。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。</li>
     <li data-i18n="limit3">解析はすべてこのブラウザ内で行います。アップロード・外部送信はありません。</li>
-    <li data-i18n="limit4">クロスフェード試聴は、末尾を先頭へブレンドした部分から始まる、フェード長だけ短いループとして構成します。つなぎ目のどこでも、元の素材にある以上の段差は増えません。</li>
+    <li data-i18n="limit4">クロスフェード試聴は、末尾を先頭へブレンドした部分から始まる、フェード長だけ短いループとして構成します。フェードの重みは合計が1になる直線（定数和）なので、つなぎ目の段差もピークも、元の素材にある以上には増えません。</li>
   </ul>
 </main>
 
@@ -225,12 +225,19 @@ function analyzeChannel(data, sampleRate, opts) {
 
 // Crossfade preview data, built as a genuinely periodic loop.
 // The last `len` samples are crossfaded into the first `len` samples
-// (equal-power), and the preview loop is that blended portion followed by
-// the head content after the blended portion (data[len .. N-len-1]).
-// The resulting loop is shorter by `len` samples, and every junction —
-// blend interior, blend end, and the wrap — joins samples that were
-// adjacent in the original signal, so no junction step exceeds the steps
-// already present in the material.
+// (constant-sum / linear weights), and the preview loop is that blended
+// portion followed by the head content after the blended portion
+// (data[len .. N-len-1]). The resulting loop is shorter by `len` samples,
+// and every junction — blend interior, blend end, and the wrap — joins
+// samples that were adjacent in the original signal, so no junction step
+// exceeds the steps already present in the material.
+// The weights are constant-sum (1-t and t), NOT equal-power: a loop fades
+// into itself, so the two sides are the same material and often in phase.
+// Equal-power weights sum to sqrt(2) at the midpoint for in-phase material
+// and would push the peak above the original (0.90 -> 1.273, +2.09 dBFS) —
+// a clipping risk the tool must not introduce. With constant-sum weights
+// every output sample is a convex combination of two original samples, so
+// the preview's peak can never exceed the original loop's peak.
 // (Simply fading the tail toward the head in place and then wrapping back
 // to sample 0 is NOT used: the wrap would jump from ~head[len-1] back to
 // head[0], which can be a bigger step than the seam itself.)
@@ -241,7 +248,7 @@ function applyLoopCrossfade(data, C) {
   const out = new Float32Array(N - len);
   for (let i = 0; i < len; i++) {
     const t = (i + 0.5) / len;
-    const gOut = Math.cos(t * Math.PI / 2), gIn = Math.sin(t * Math.PI / 2);
+    const gOut = 1 - t, gIn = t;
     out[i] = data[N - len + i] * gOut + data[i] * gIn;
   }
   for (let i = len; i < N - len; i++) out[i] = data[i];
@@ -330,8 +337,17 @@ function parseWav(buffer) {
   return { sampleRate: fmt.sampleRate, channels: channels, format: fmt.format, bitsPerSample: fmt.bitsPerSample };
 }
 
+/* Duration of `len` samples held at `rate` Hz, in seconds. Every
+   displayed time must be computed with the rate of the samples actually
+   held: the file's own rate on the parser path, the DECODED rate on the
+   decodeAudioData fallback path (where the decoder may have resampled,
+   e.g. a 44.1 kHz file decoded at 48 kHz). Dividing decoded sample
+   counts by the file's original rate misstates every duration
+   (48000 samples / 44100 Hz = 1.088 s for 1 s of audio). */
+function durationSeconds(len, rate) { return rate > 0 ? len / rate : 0; }
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { analyzeChannel: analyzeChannel, applyLoopCrossfade: applyLoopCrossfade, ncc: ncc, toDbfs: toDbfs, parseWav: parseWav, sniffWavFmt: sniffWavFmt };
+  module.exports = { analyzeChannel: analyzeChannel, applyLoopCrossfade: applyLoopCrossfade, ncc: ncc, toDbfs: toDbfs, parseWav: parseWav, sniffWavFmt: sniffWavFmt, durationSeconds: durationSeconds };
 }
 /*CORE-END*/
 
@@ -356,7 +372,7 @@ const I18N = {
     limit1: "WAVは原則としてファイル本来のサンプルレートのまま読みます（ブラウザのデコーダによるリサンプルなし）。段差は実測です。対応できない形式だけブラウザのデコーダに頼り、その場合はサンプル数が推定になる旨を表示します。",
     limit2: "ずれ推定は「本来の周期がファイルより短い」場合（長く切りすぎ）を、頭の波形と末尾側に残っている続きの波形をサンプル単位で突き合わせて探します。最大2048サンプルまで。報告するのは、続きが32サンプル以上一致し、かつ切った後の段差が実際に半分以下になる候補だけです。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。",
     limit3: "解析はすべてこのブラウザ内で行います。アップロード・外部送信はありません。",
-    limit4: "クロスフェード試聴は、末尾を先頭へブレンドした部分から始まる、フェード長だけ短いループとして構成します。つなぎ目のどこでも、元の素材にある以上の段差は増えません。",
+    limit4: "クロスフェード試聴は、末尾を先頭へブレンドした部分から始まる、フェード長だけ短いループとして構成します。フェードの重みは合計が1になる直線（定数和）なので、つなぎ目の段差もピークも、元の素材にある以上には増えません。",
     estimate: "推定",
     rateEstimateNote: function (fileRate, decRate) {
       return fileRate
@@ -364,7 +380,7 @@ const I18N = {
         : "この形式はブラウザのデコーダで読みました。ファイル本来のレートを確認できないため、ずれのサンプル数は推定です。";
     },
     samples: "サンプル", verdictClean: "クリーンなループ",
-    verdictCleanD: "段差はほぼ無く、ずれも検出されませんでした。",
+    verdictCleanD: "段差はほぼ無く、条件を満たすずれの候補もありませんでした。",
     verdictNear: "ほぼクリーン（わずかな段差）",
     verdictNearD: "段差は小さいですが、無音に近い環境では継ぎ目が分かるかもしれません。",
     verdictClick: "クリックの恐れ",
@@ -372,7 +388,7 @@ const I18N = {
     verdictOffset: "ずれ検出",
     verdictOffsetD: "継ぎ目がずれているため、毎周回ごとに位相が飛びます。",
     amp: "振幅", corr: "一致度", none: "なし",
-    offsetNone: "検出なし",
+    offsetNone: "条件を満たす候補なし",
     slopeOk: "傾き一致", slopeNg: "傾き逆向き", slopeNa: "傾き判定なし",
     zcYes: "継ぎ目でゼロ交差あり", zcNo: "ゼロ交差なし",
     fixTrim: function (o, ms) { return "末尾から " + o + " サンプル（" + ms + " ms）切ると、位相の合った長さになります。"; },
@@ -402,7 +418,7 @@ const I18N = {
     limit1: "WAV files are normally read at the file's own sample rate, with no resampling by the browser decoder; the seam step is measured. Only formats the built-in parser cannot handle go through the browser decoder, and then the sample counts are labelled as estimates.",
     limit2: "The offset search finds the case where the true period is shorter than the file (cut too long), by matching the head sample-by-sample against the continuation still present in the tail region, up to 2048 samples. A candidate is reported only when the continuation matches over at least 32 samples and the step after trimming actually drops to under half. A loop cut too short shows up as a seam step, but no offset value.",
     limit3: "All analysis runs in this browser. No upload, no external calls.",
-    limit4: "The crossfade preview is built as a loop shortened by the fade length, starting from the portion where the tail is blended into the head. No junction in it has a larger step than the steps already present in the material.",
+    limit4: "The crossfade preview is built as a loop shortened by the fade length, starting from the portion where the tail is blended into the head. The fade weights are constant-sum (linear), so neither a junction step nor the peak ever exceeds what is already in the material.",
     estimate: "estimate",
     rateEstimateNote: function (fileRate, decRate) {
       return fileRate
@@ -410,7 +426,7 @@ const I18N = {
         : "This format was read with the browser decoder. The file's original rate could not be confirmed, so offset sample counts are estimates.";
     },
     samples: "samples", verdictClean: "Clean loop",
-    verdictCleanD: "No meaningful step and no offset detected.",
+    verdictCleanD: "No meaningful step, and no qualifying offset candidate.",
     verdictNear: "Nearly clean (small step)",
     verdictNearD: "The step is small, but the seam may be audible in near-silence.",
     verdictClick: "Click risk",
@@ -418,7 +434,7 @@ const I18N = {
     verdictOffset: "Offset detected",
     verdictOffsetD: "The seam is offset, so the phase jumps on every pass.",
     amp: "amp", corr: "match", none: "none",
-    offsetNone: "none detected",
+    offsetNone: "no qualifying candidate",
     slopeOk: "slopes match", slopeNg: "slopes opposed", slopeNa: "slope n/a",
     zcYes: "zero crossing at seam", zcNo: "no zero crossing",
     fixTrim: function (o, ms) { return "Trim " + o + " samples (" + ms + " ms) from the end to reach the phase-matched length."; },
@@ -499,9 +515,15 @@ async function loadFile(file) {
       o.value = ch; o.textContent = "ch " + (ch + 1);
       sel.appendChild(o);
     }
-    const shownRate = state.fileRate || rate;
+    // The meta line pairs the sample count with the rate of the samples
+    // actually held (`rate`: the file's own rate on the parser path, the
+    // decoded rate on the fallback path), and the duration is computed
+    // from that same rate. state.fileRate / state.decodedRate stay
+    // separate, and the estimate note below discloses both when they
+    // differ. (Pairing decoded counts with the file rate would call
+    // 1 s of audio "1.088 s" after a 44.1k -> 48k resample.)
     document.getElementById("fileInfo").textContent =
-      t("fileMeta")(file.name, shownRate, chanData.length, chanData[0].length, (chanData[0].length / shownRate).toFixed(3));
+      t("fileMeta")(file.name, rate, chanData.length, chanData[0].length, durationSeconds(chanData[0].length, rate).toFixed(3));
     document.getElementById("results").classList.remove("hidden");
     renderAll();
   } catch (err) {

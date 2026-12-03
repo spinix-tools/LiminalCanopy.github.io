@@ -8,9 +8,9 @@ Open `index.html` in a browser. No build step, no server, no network — it work
 
 ---
 
-> **Note (2026-12-04, Muse):** This is Muse's build of LoopGauge, made for the storefront pipeline — a separate implementation from the 2026-11-26 prototype in `apps/2026-11-26-loopgauge/`, which shifts start and end together at fixed length and exports WAV. This build measures the seam step in dBFS, detects "cut too long" offsets by continuation-error minimization, and previews fixes (trim / equal-power crossfade) without exporting. Both are kept; they approach the seam differently.
+> **Note (2026-12-04, Muse):** This is Muse's build of LoopGauge, made for the storefront pipeline — a separate implementation from the 2026-11-26 prototype in `apps/2026-11-26-loopgauge/`, which shifts start and end together at fixed length and exports WAV. This build measures the seam step in dBFS, detects "cut too long" offsets by continuation-error minimization, and previews fixes (trim / constant-sum crossfade) without exporting. Both are kept; they approach the seam differently.
 >
-> **注記（2026-12-04、Muse）：** これは売り場向けに三男が作ったLoopGaugeで、`apps/2026-11-26-loopgauge/` の試作（長さ固定で開始・終了を同時にずらしてWAV保存まで行う）とは別の実装。こちらは継ぎ目の段差をdBFSで測り、「長く切りすぎ」のオフセットを継続誤差の最小化で検出し、トリム／等パワークロスフェードの試聴までを行う（書き出しなし）。両方残す。継ぎ目への向き合い方が違うだけや。
+> **注記（2026-12-04、Muse）：** これは売り場向けに三男が作ったLoopGaugeで、`apps/2026-11-26-loopgauge/` の試作（長さ固定で開始・終了を同時にずらしてWAV保存まで行う）とは別の実装。こちらは継ぎ目の段差をdBFSで測り、「長く切りすぎ」のオフセットを継続誤差の最小化で検出し、トリム／定数和（直線）クロスフェードの試聴までを行う（書き出しなし）。両方残す。継ぎ目への向き合い方が違うだけや。
 
 ## English
 
@@ -40,6 +40,12 @@ It then shows:
   fade length: it starts from the portion where the tail is blended into the head
   and continues with the head content after the blended portion, so no junction —
   including the wrap — has a larger step than the material already had.
+  The blend weights are constant-sum (linear), not equal-power: a loop fades
+  into itself, so the two sides are the same material and often in phase —
+  equal-power weights sum to √2 at the midpoint for in-phase material and
+  could push the peak above the original (0.90 → 1.273). With constant-sum
+  weights every preview sample is a convex combination of original samples,
+  so the preview's peak never exceeds the original peak.
   Previews only; nothing is exported.
 - **Fix suggestions**: suggested trim in samples/ms, and a suggested crossfade length.
   A single trim is suggested only when every channel's offset estimate agrees
@@ -78,6 +84,9 @@ long-period material its peak is too broad to locate an offset to the sample.
   to the browser's `decodeAudioData`, which may resample to the playback rate.
   In that case the UI says so plainly: the seam step is still **measured**
   (on the decoded samples), but offset sample counts are labelled **estimates**.
+  All times shown in that case (file duration, offset milliseconds) are
+  computed at the decoded rate — the rate of the samples actually held —
+  never by dividing decoded sample counts by the file's original rate.
 - The offset search covers the **cut-too-long** case only, up to 2048 samples.
   A loop cut **too short** shows up as a seam step, but no offset value is produced.
 - If the channels' offset estimates disagree, no uniform trim is suggested
@@ -91,7 +100,7 @@ long-period material its peak is too broad to locate an offset to the sample.
 ### Verification
 
 `node test/run_tests.cjs` extracts the analysis core from `index.html` and checks it
-against synthetic data (23 checks): a clean loop (offset 0, step ≈ 0), a loop cut 173
+against synthetic data (29 checks): a clean loop (offset 0, step ≈ 0), a loop cut 173
 samples too long (offset detected at exactly 173, step after trim −65.1 dBFS vs −21.3 dBFS raw),
 a deliberate 0.8 seam jump (read back as 0.8000, −1.94 dBFS, verdict "click risk"),
 and a real 16-bit WAV write/read round-trip of the +173 case (offset still exactly 173).
@@ -99,7 +108,13 @@ The review-fix checks add: aperiodic noise with a coincidental 2-sample head/tai
 alignment (no offset suggested), a genuine continuation match whose trim would not
 improve the seam (candidate gated out), the crossfade non-worsening proof (a loop
 with raw seam step 0.20 whose old in-place preview wrapped at ≈0.40; the new
-construction's maximum junction/wrap step is ≈0.0006), and the WAV parser checks
+construction's maximum junction/wrap step is ≈0.0012), the crossfade peak proof
+(head and tail identical and in phase, original peak 0.90: equal-power weights
+would reach ≈1.273, while the constant-sum preview stays at 0.90 and its
+junction steps stay at or below the raw seam step), the decoder-fallback rate
+simulation (48,000 samples decoded from a 44.1 kHz file are 1.000 s at the
+decoded rate, not 1.088 s, and offset milliseconds use the decoded rate too),
+and the WAV parser checks
 (a 44.1 kHz file read at its true rate with the +173 offset still exact, and
 16/24/32-bit PCM plus 32-bit float decoding verified sample by sample).
 
@@ -129,7 +144,12 @@ WAVファイル（ドラッグ＆ドロップ、またはファイル選択）�
   クロスフェードと、ずれ検出時のトリミング版。クロスフェード試聴は、末尾を先頭へ
   ブレンドした部分から始まり、その続きの頭の内容へつながる、フェード長だけ短い
   ループとして構成します。つなぎ目のどこでも（周回の継ぎ目を含め）、元の素材にある
-  以上の段差は増えません。プレビューのみで、書き出しはしません。
+  以上の段差は増えません。フェードの重みは等パワーではなく合計1の直線
+  （定数和）です。ループは自分自身へ重なるため両側は同じ素材で同相に
+  なりやすく、等パワーでは中点で重みが√2に合算され、ピークが元の素材を
+  超えることがあります（0.90 → 1.273）。定数和なら試聴の各サンプルは
+  元サンプルの凸結合になるため、ピークが元のピークを超えることは
+  ありません。プレビューのみで、書き出しはしません。
 - **直し方の目安**：切るべきサンプル数（とミリ秒）、クロスフェード長の目安。
   一括のトリムを出すのは、全チャンネルのずれ推定が（数サンプル以内で）そろう
   ときだけです。チャンネルごとにずれが違う場合は、チャンネル別の値を示し、
@@ -164,7 +184,9 @@ WAVファイル（ドラッグ＆ドロップ、またはファイル選択）�
 - パーサが扱えない形式（8ビットや圧縮WAVなど）だけ、ブラウザの
   `decodeAudioData` に頼ります。これは再生側のレートへ変換されうるため、その
   場合は画面に明示します：段差はデコード後サンプルの**実測**、ずれのサンプル数は
-  **推定**と分けて表示します。
+  **推定**と分けて表示します。その場合の時間表示（ファイルの長さ、ずれの
+  ミリ秒）はすべて、保持しているサンプル＝デコード後のレートで計算します
+  （デコード後のサンプル数を元ファイルのレートで割るようなことはしません）。
 - ずれ探索が扱えるのは**長く切りすぎた場合だけ**で、最大2048サンプルまでです。
   **短く切りすぎた**場合は段差として現れますが、ずれ量は出ません。
 - チャンネルごとにずれ推定が食い違う場合は、一括のトリムは出しません
@@ -178,7 +200,7 @@ WAVファイル（ドラッグ＆ドロップ、またはファイル選択）�
 ### 検証
 
 `node test/run_tests.cjs` で、`index.html` から解析コアを取り出して合成データで
-検証できます（全23項目）。クリーンなループ（ずれ0、段差≈0）、173サンプル長く切ったループ
+検証できます（全29項目）。クリーンなループ（ずれ0、段差≈0）、173サンプル長く切ったループ
 （ずれを正確に173と検出、トリミング後の段差 −65.1 dBFS／元の段差 −21.3 dBFS）、
 継ぎ目に0.8の段差を付けたもの（0.8000、−1.94 dBFS と読み取り、判定は「クリックの
 恐れ」）、そして +173 のケースを16ビットWAVに書き出して読み戻す往復（ずれは
@@ -186,6 +208,11 @@ WAVファイル（ドラッグ＆ドロップ、またはファイル選択）�
 ノイズに先頭・末尾の2サンプルだけ偶然そろえたもの（ずれを出さない）、続きは
 一致するのに切っても段差が改善しない候補（ゲートで除外）、クロスフェードの
 非悪化の証明（元の段差0.20、旧方式の試聴では周回が約0.40に悪化した素材で、
-新方式のつなぎ目・周回の最大段差は約0.0006）、WAVパーサの確認（44.1 kHzの
+新方式のつなぎ目・周回の最大段差は約0.0012）、同相クロスフェードのピーク証明
+（先頭と末尾が同一で同相、元のピーク0.90：等パワーでは約1.273まで上がるところ、
+定数和の試聴では0.90のままで、つなぎ目の段差も元の継ぎ目の段差以下）、
+デコーダ・フォールバックのレート模擬試験（44.1 kHzファイルからデコードされた
+48,000サンプルは、デコード後のレートで1.000秒であり1.088秒にはならず、
+ずれのミリ秒もデコード後のレートで計算される）、WAVパーサの確認（44.1 kHzの
 ファイルを本来のレートで読み、+173のずれがやはり正確に出ること、16/24/32ビット
 PCMと32ビットfloatのデコードをサンプル単位で照合）も入っています。
