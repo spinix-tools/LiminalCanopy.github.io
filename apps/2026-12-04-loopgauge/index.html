@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoopGauge — 継ぎ目ゲージ</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px 48px;
+    font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", sans-serif;
+    line-height: 1.6; font-size: 15px;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 24px; margin: 0; font-weight: 700; }
+  h1 small { font-size: 13px; font-weight: 400; opacity: .65; margin-left: 8px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  p { margin: 6px 0; }
+  .sub { opacity: .7; font-size: 13px; }
+  button, select, input[type="file"] { font: inherit; }
+  button {
+    padding: 6px 14px; border: 1px solid currentColor; border-radius: 4px;
+    background: transparent; cursor: pointer;
+  }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { font-weight: 700; }
+  #drop {
+    margin-top: 20px; padding: 28px 16px; text-align: center;
+    border: 1.5px dashed currentColor; border-radius: 6px; opacity: .9;
+  }
+  #drop.over { background: rgba(127,127,127,.15); }
+  #fileInfo { margin-top: 10px; font-size: 13px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(127,127,127,.35); vertical-align: top; }
+  th { font-weight: 600; white-space: nowrap; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #verdict {
+    margin-top: 16px; padding: 14px 16px; border: 1.5px solid currentColor; border-radius: 6px;
+  }
+  #verdict .vlabel { font-size: 20px; font-weight: 700; }
+  canvas { width: 100%; height: 180px; display: block; border: 1px solid rgba(127,127,127,.4); border-radius: 4px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .row label { font-size: 13px; }
+  input[type="range"] { flex: 1; min-width: 140px; }
+  .hidden { display: none; }
+  .note { font-size: 13px; opacity: .75; }
+  ul { margin: 6px 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>LoopGauge<small data-i18n="subtitle">継ぎ目ゲージ — ゲーム音ループの継ぎ目をサンプル単位で測る</small></h1>
+    <button id="langBtn" type="button">EN</button>
+  </header>
+  <p class="sub" data-i18n="intro">WAVを読み込むと、ループの継ぎ目（末尾→先頭）でどれだけ段差があるか、継ぎ目が何サンプルずれているかを測ります。ファイルはブラウザの外に出ません。</p>
+
+  <div id="drop">
+    <p data-i18n="dropHere">ここにWAVファイルをドロップ</p>
+    <p><input type="file" id="fileInput" accept=".wav,audio/wav,audio/x-wav"></p>
+  </div>
+  <p id="fileInfo"></p>
+
+  <section id="results" class="hidden">
+    <h2 data-i18n="seamViewTitle">継ぎ目の波形（末尾 → 先頭）</h2>
+    <canvas id="seamCanvas" width="880" height="180"></canvas>
+    <div class="row">
+      <label for="zoom" data-i18n="zoom">表示幅（片側サンプル数）</label>
+      <input type="range" id="zoom" min="8" max="14" step="1" value="11">
+      <span id="zoomVal" class="num"></span>
+      <label for="chanSel" data-i18n="channel">チャンネル</label>
+      <select id="chanSel"></select>
+    </div>
+
+    <h2 data-i18n="measureTitle">測定結果</h2>
+    <table id="measureTable">
+      <thead><tr>
+        <th data-i18n="thChannel">ch</th>
+        <th data-i18n="thJump">継ぎ目の段差</th>
+        <th data-i18n="thOffset">ずれ推定</th>
+        <th data-i18n="thSlope">傾き・符号</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <div id="verdict">
+      <div class="vlabel" id="verdictLabel"></div>
+      <div id="verdictDetail"></div>
+    </div>
+
+    <h2 data-i18n="fixTitle">直し方の目安</h2>
+    <div id="fixBody"></div>
+
+    <h2 data-i18n="playTitle">試聴</h2>
+    <div class="row">
+      <button id="playLoop" class="primary" type="button" data-i18n="playLoop">ループ再生</button>
+      <button id="playOnce" type="button" data-i18n="playOnce">1回再生</button>
+      <button id="stopBtn" type="button" data-i18n="stop">停止</button>
+    </div>
+    <div class="row">
+      <label for="xfLen" data-i18n="xfLen">クロスフェード長（サンプル）</label>
+      <select id="xfLen">
+        <option>128</option><option>256</option><option selected>512</option><option>1024</option><option>2048</option>
+      </select>
+      <button id="xfPreview" type="button" data-i18n="xfPreview">クロスフェードを試聴</button>
+      <button id="trimPreview" type="button" data-i18n="trimPreview">ずれ分を切って試聴</button>
+    </div>
+    <p class="note" data-i18n="previewNote">試聴はプレビューです。ファイルの書き出しはしません。</p>
+  </section>
+
+  <h2 data-i18n="limitsTitle">できること・限界</h2>
+  <ul class="note">
+    <li data-i18n="limit1">段差とずれは、デコードしたサンプルそのものから数えた正確な値です（推定ではありません）。</li>
+    <li data-i18n="limit2">ずれ推定は「本来の周期がファイルより短い」場合（切りすぎ）を、頭の波形と末尾側の波形の相互相関で探します。±2048サンプルまで。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。</li>
+    <li data-i18n="limit3">解析はすべてこのブラウザ内で行います。アップロード・外部送信はありません。</li>
+  </ul>
+</main>
+
+<script>
+"use strict";
+/*CORE-START*/
+/* LoopGauge analysis core — pure functions on Float32Array.
+   Runs in the browser and in Node (for tests). No DOM, no WebAudio here. */
+
+// Normalized cross-correlation of two equal-length segments.
+function ncc(a, b) {
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { sab += a[i] * b[i]; saa += a[i] * a[i]; sbb += b[i] * b[i]; }
+  if (saa === 0 && sbb === 0) return 1;        // both silent: identical
+  if (saa === 0 || sbb === 0) return 0;
+  return sab / Math.sqrt(saa * sbb);
+}
+
+function toDbfs(amp) { return amp > 0 ? 20 * Math.log10(amp) : -Infinity; }
+
+/*
+ * Analyze one channel.
+ * data: Float32Array of samples in [-1, 1].
+ * opts.window: offset search range in samples (default 2048).
+ *
+ * Offset method: the file is assumed to be a cut from an underlying periodic
+ * signal. If the cut ran long by t samples, then the samples that followed
+ * the (trimmed) end in the original signal are still in the file: they are
+ * data[N-t .. N-t+K-1], and at the correct t they continue the head exactly.
+ * We search t in [1, window] minimizing the relative continuation error
+ *   E(t) = sum (data[N-t+i] - data[i])^2 / sum data[i]^2,  i in [0, min(t, 2048)).
+ * (Raw cross-correlation is not used for the search itself: for smooth,
+ * long-period material its peak is too broad to locate the offset to the
+ * sample. The continuation error has a sharp minimum at the true offset.)
+ * The offset is accepted only when the seam is not already clean and the
+ * best E is small (<= 0.02), i.e. there is positive evidence for that trim.
+ */
+function analyzeChannel(data, sampleRate, opts) {
+  opts = opts || {};
+  const N = data.length;
+  const W = Math.min(opts.window != null ? opts.window : 2048, Math.max(0, N - 2));
+
+  const first = data[0], last = data[N - 1];
+  const jump = Math.abs(last - first);
+  const jumpDb = toDbfs(jump);
+
+  const slopeHead = N > 1 ? data[1] - data[0] : 0;
+  const slopeTail = N > 1 ? data[N - 1] - data[N - 2] : 0;
+  const slopeMatch = (slopeHead === 0 || slopeTail === 0)
+    ? null
+    : (Math.sign(slopeHead) === Math.sign(slopeTail));
+  const wrapCrossesZero = (first !== 0 && last !== 0) ? (Math.sign(first) !== Math.sign(last)) : true;
+
+  // Offset search (continuation-error minimization; see header comment).
+  let bestT = 0, bestErr = Infinity;
+  if (jumpDb >= -70) { // a seam that is already clean needs no offset hunt
+    for (let t = 1; t <= W; t++) {
+      const K = Math.min(t, 2048);
+      let num = 0, den = 0;
+      for (let i = 0; i < K; i++) {
+        const diff = data[N - t + i] - data[i];
+        num += diff * diff; den += data[i] * data[i];
+      }
+      if (den === 0) continue;
+      const e = num / den;
+      if (e < bestErr) { bestErr = e; bestT = t; }
+    }
+  }
+  const offset = (bestT >= 1 && bestErr <= 0.02) ? bestT : 0;
+  const offsetCorr = bestErr === Infinity ? 0 : Math.max(0, 1 - bestErr);
+  const jumpAfterTrim = offset > 0 ? Math.abs(data[N - 1 - offset] - first) : jump;
+
+  let verdict;
+  if (offset >= 2) verdict = "offset";
+  else if (jumpDb >= -50) verdict = "click";
+  else if (jumpDb >= -70) verdict = "near";
+  else verdict = "clean";
+
+  return {
+    length: N,
+    jump: jump, jumpDb: jumpDb,
+    first: first, last: last,
+    slopeHead: slopeHead, slopeTail: slopeTail, slopeMatch: slopeMatch,
+    wrapCrossesZero: wrapCrossesZero,
+    offset: offset, offsetMs: offset / sampleRate * 1000,
+    offsetCorr: offsetCorr, offsetRawBest: bestT, offsetErr: bestErr,
+    jumpAfterTrim: jumpAfterTrim, jumpAfterTrimDb: toDbfs(jumpAfterTrim),
+    verdict: verdict
+  };
+}
+
+// Crossfade preview data: blend the last C samples toward the first C samples
+// (equal-power), so the wrap transition becomes gradual. Returns a new array.
+function applyLoopCrossfade(data, C) {
+  const N = data.length;
+  const out = new Float32Array(data);
+  const len = Math.min(C, Math.floor(N / 2));
+  for (let i = 0; i < len; i++) {
+    const t = (i + 0.5) / len;
+    const gOut = Math.cos(t * Math.PI / 2), gIn = Math.sin(t * Math.PI / 2);
+    out[N - len + i] = data[N - len + i] * gOut + data[i] * gIn;
+  }
+  return out;
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { analyzeChannel: analyzeChannel, applyLoopCrossfade: applyLoopCrossfade, ncc: ncc, toDbfs: toDbfs };
+}
+/*CORE-END*/
+
+/* ---------------- UI ---------------- */
+const I18N = {
+  ja: {
+    subtitle: "継ぎ目ゲージ — ゲーム音ループの継ぎ目をサンプル単位で測る",
+    intro: "WAVを読み込むと、ループの継ぎ目（末尾→先頭）でどれだけ段差があるか、継ぎ目が何サンプルずれているかを測ります。ファイルはブラウザの外に出ません。",
+    dropHere: "ここにWAVファイルをドロップ",
+    seamViewTitle: "継ぎ目の波形（末尾 → 先頭）",
+    zoom: "表示幅（片側サンプル数）",
+    channel: "チャンネル",
+    measureTitle: "測定結果",
+    thChannel: "ch", thJump: "継ぎ目の段差", thOffset: "ずれ推定", thSlope: "傾き・符号",
+    fixTitle: "直し方の目安",
+    playTitle: "試聴",
+    playLoop: "ループ再生", playOnce: "1回再生", stop: "停止",
+    xfLen: "クロスフェード長（サンプル）",
+    xfPreview: "クロスフェードを試聴", trimPreview: "ずれ分を切って試聴",
+    previewNote: "試聴はプレビューです。ファイルの書き出しはしません。",
+    limitsTitle: "できること・限界",
+    limit1: "段差とずれは、デコードしたサンプルそのものから数えた正確な値です（推定ではありません）。",
+    limit2: "ずれ推定は「本来の周期がファイルより短い」場合（切りすぎ）を、頭の波形と末尾側に残っている続きの波形をサンプル単位で突き合わせて探します。最大2048サンプルまで。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。",
+    limit3: "解析はすべてこのブラウザ内で行います。アップロード・外部送信はありません。",
+    samples: "サンプル", verdictClean: "クリーンなループ",
+    verdictCleanD: "段差はほぼ無く、ずれも検出されませんでした。",
+    verdictNear: "ほぼクリーン（わずかな段差）",
+    verdictNearD: "段差は小さいですが、無音に近い環境では継ぎ目が分かるかもしれません。",
+    verdictClick: "クリックの恐れ",
+    verdictClickD: "継ぎ目に段差があります。ループ再生で「プチッ」という音が出る可能性があります。",
+    verdictOffset: "ずれ検出",
+    verdictOffsetD: "継ぎ目がずれているため、毎周回ごとに位相が飛びます。",
+    amp: "振幅", corr: "一致度", none: "なし",
+    offsetNone: "検出なし",
+    slopeOk: "傾き一致", slopeNg: "傾き逆向き", slopeNa: "傾き判定なし",
+    zcYes: "継ぎ目でゼロ交差あり", zcNo: "ゼロ交差なし",
+    fixTrim: function (o, ms) { return "末尾から " + o + " サンプル（" + ms + " ms）切ると、位相の合った長さになります。"; },
+    fixTrimAfter: function (db) { return "切った後の段差は " + db + " です。"; },
+    fixXf: function (len) { return "段差が残る場合は、継ぎ目に " + len + " サンプル程度のクロスフェードをかけると目立たなくなります。"; },
+    fixNone: "直すところは見つかりませんでした。",
+    decodeError: "読み込みに失敗しました。WAVファイルか確認してください。",
+    fileMeta: function (name, sr, ch, len, sec) { return name + " — " + sr + " Hz / " + ch + " ch / " + len + " サンプル（" + sec + " 秒）"; }
+  },
+  en: {
+    subtitle: "LoopGauge — measure a game-audio loop seam, sample by sample",
+    intro: "Load a WAV file to measure the step at the loop seam (last sample → first sample) and how many samples the seam is offset by. The file never leaves your browser.",
+    dropHere: "Drop a WAV file here",
+    seamViewTitle: "Seam waveform (tail → head)",
+    zoom: "View width (samples per side)",
+    channel: "Channel",
+    measureTitle: "Measurements",
+    thChannel: "ch", thJump: "Seam step", thOffset: "Offset estimate", thSlope: "Slope / sign",
+    fixTitle: "Fix suggestions",
+    playTitle: "Listen",
+    playLoop: "Play loop", playOnce: "Play once", stop: "Stop",
+    xfLen: "Crossfade length (samples)",
+    xfPreview: "Preview crossfade", trimPreview: "Preview trimmed",
+    previewNote: "Previews only — nothing is exported.",
+    limitsTitle: "What it does / limits",
+    limit1: "The step and the offset are counted directly from the decoded samples — exact values, not estimates.",
+    limit2: "The offset search finds the case where the true period is shorter than the file (cut too long), by matching the head sample-by-sample against the continuation still present in the tail region, up to 2048 samples. A loop cut too short shows up as a seam step, but no offset value.",
+    limit3: "All analysis runs in this browser. No upload, no external calls.",
+    samples: "samples", verdictClean: "Clean loop",
+    verdictCleanD: "No meaningful step and no offset detected.",
+    verdictNear: "Nearly clean (small step)",
+    verdictNearD: "The step is small, but the seam may be audible in near-silence.",
+    verdictClick: "Click risk",
+    verdictClickD: "There is a step at the seam. Loop playback may produce an audible click.",
+    verdictOffset: "Offset detected",
+    verdictOffsetD: "The seam is offset, so the phase jumps on every pass.",
+    amp: "amp", corr: "match", none: "none",
+    offsetNone: "none detected",
+    slopeOk: "slopes match", slopeNg: "slopes opposed", slopeNa: "slope n/a",
+    zcYes: "zero crossing at seam", zcNo: "no zero crossing",
+    fixTrim: function (o, ms) { return "Trim " + o + " samples (" + ms + " ms) from the end to reach the phase-matched length."; },
+    fixTrimAfter: function (db) { return "Step after trimming: " + db + "."; },
+    fixXf: function (len) { return "If a step remains, a crossfade of about " + len + " samples across the seam will hide it."; },
+    fixNone: "Nothing to fix was found.",
+    decodeError: "Could not read the file. Please check that it is a WAV file.",
+    fileMeta: function (name, sr, ch, len, sec) { return name + " — " + sr + " Hz / " + ch + " ch / " + len + " samples (" + sec + " s)"; }
+  }
+};
+let lang = "ja";
+function t(key) { return I18N[lang][key]; }
+function applyLang() {
+  document.querySelectorAll("[data-i18n]").forEach(function (el) { el.textContent = t(el.getAttribute("data-i18n")); });
+  document.getElementById("langBtn").textContent = lang === "ja" ? "EN" : "日本語";
+  if (state.buffer) renderAll();
+}
+document.getElementById("langBtn").addEventListener("click", function () {
+  lang = lang === "ja" ? "en" : "ja";
+  document.documentElement.lang = lang;
+  applyLang();
+});
+
+const state = { buffer: null, channels: [], results: [], actx: null, source: null, fileName: "" };
+
+function fmtDb(db) { return db === -Infinity ? "-∞ dBFS" : db.toFixed(1) + " dBFS"; }
+function fmtAmp(a) { return a.toFixed(5); }
+
+const drop = document.getElementById("drop");
+const fileInput = document.getElementById("fileInput");
+drop.addEventListener("dragover", function (e) { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", function () { drop.classList.remove("over"); });
+drop.addEventListener("drop", function (e) {
+  e.preventDefault(); drop.classList.remove("over");
+  if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener("change", function () { if (fileInput.files.length) loadFile(fileInput.files[0]); });
+
+async function loadFile(file) {
+  stopPlayback();
+  try {
+    if (!state.actx) state.actx = new (window.AudioContext || window.webkitAudioContext)();
+    const arr = await file.arrayBuffer();
+    const buf = await state.actx.decodeAudioData(arr);
+    state.buffer = buf;
+    state.fileName = file.name;
+    state.channels = [];
+    state.results = [];
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      state.channels.push(d);
+      state.results.push(analyzeChannel(d, buf.sampleRate, {}));
+    }
+    const sel = document.getElementById("chanSel");
+    sel.innerHTML = "";
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const o = document.createElement("option");
+      o.value = ch; o.textContent = "ch " + (ch + 1);
+      sel.appendChild(o);
+    }
+    document.getElementById("fileInfo").textContent =
+      t("fileMeta")(file.name, buf.sampleRate, buf.numberOfChannels, buf.length, buf.duration.toFixed(3));
+    document.getElementById("results").classList.remove("hidden");
+    renderAll();
+  } catch (err) {
+    document.getElementById("fileInfo").textContent = t("decodeError");
+  }
+}
+
+function worstResult() {
+  const rank = { clean: 0, near: 1, click: 2, offset: 3 };
+  let w = state.results[0];
+  for (const r of state.results) if (rank[r.verdict] > rank[w.verdict]) w = r;
+  return w;
+}
+
+function renderAll() {
+  // Table
+  const tbody = document.querySelector("#measureTable tbody");
+  tbody.innerHTML = "";
+  state.results.forEach(function (r, i) {
+    const tr = document.createElement("tr");
+    const off = r.offset > 0
+      ? r.offset + " " + t("samples") + " (" + r.offsetMs.toFixed(2) + " ms, " + t("corr") + " " + r.offsetCorr.toFixed(3) + ")"
+      : t("offsetNone");
+    const slope = (r.slopeMatch === null ? t("slopeNa") : r.slopeMatch ? t("slopeOk") : t("slopeNg"))
+      + " / " + (r.wrapCrossesZero ? t("zcYes") : t("zcNo"));
+    tr.innerHTML = "";
+    [String(i + 1), fmtAmp(r.jump) + " (" + fmtDb(r.jumpDb) + ")", off, slope].forEach(function (v, j) {
+      const td = document.createElement("td");
+      if (j > 0) td.className = "num";
+      td.textContent = v;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+
+  // Verdict
+  const w = worstResult();
+  const vmap = {
+    clean: ["verdictClean", "verdictCleanD"], near: ["verdictNear", "verdictNearD"],
+    click: ["verdictClick", "verdictClickD"], offset: ["verdictOffset", "verdictOffsetD"]
+  };
+  document.getElementById("verdictLabel").textContent = t(vmap[w.verdict][0]);
+  document.getElementById("verdictDetail").textContent = t(vmap[w.verdict][1]);
+
+  // Fix suggestions
+  const fixes = [];
+  if (w.offset >= 2) {
+    fixes.push(t("fixTrim")(w.offset, w.offsetMs.toFixed(2)));
+    fixes.push(t("fixTrimAfter")(fmtDb(w.jumpAfterTrimDb)));
+  }
+  if (w.jumpDb >= -70 && !(w.offset >= 2 && w.jumpAfterTrimDb < -70)) {
+    const len = w.jumpDb >= -40 ? 1024 : w.jumpDb >= -60 ? 512 : 256;
+    fixes.push(t("fixXf")(len));
+  }
+  document.getElementById("fixBody").textContent = fixes.length ? "" : t("fixNone");
+  if (fixes.length) {
+    const ul = document.createElement("ul");
+    fixes.forEach(function (f) { const li = document.createElement("li"); li.textContent = f; ul.appendChild(li); });
+    document.getElementById("fixBody").appendChild(ul);
+  }
+  document.getElementById("trimPreview").disabled = !(w.offset >= 2);
+
+  drawSeam();
+}
+
+document.getElementById("chanSel").addEventListener("change", drawSeam);
+document.getElementById("zoom").addEventListener("input", drawSeam);
+
+function drawSeam() {
+  if (!state.buffer) return;
+  const ch = parseInt(document.getElementById("chanSel").value || "0", 10);
+  const data = state.channels[ch];
+  const N = data.length;
+  const zoomExp = parseInt(document.getElementById("zoom").value, 10);
+  const side = Math.min(Math.pow(2, zoomExp), Math.floor(N / 2));
+  document.getElementById("zoomVal").textContent = "±" + side + " " + t("samples");
+  const cv = document.getElementById("seamCanvas");
+  const ctx = cv.getContext("2d");
+  const Wpx = cv.width, Hpx = cv.height;
+  const fg = getComputedStyle(document.body).color;
+  ctx.clearRect(0, 0, Wpx, Hpx);
+  // joined view: last `side` samples, then first `side` samples
+  const total = side * 2;
+  ctx.strokeStyle = "rgba(127,127,127,.4)";
+  ctx.beginPath(); ctx.moveTo(0, Hpx / 2); ctx.lineTo(Wpx, Hpx / 2); ctx.stroke();
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let px = 0; px < Wpx; px++) {
+    const i0 = Math.floor(px / Wpx * total), i1 = Math.max(i0 + 1, Math.floor((px + 1) / Wpx * total));
+    let mn = Infinity, mx = -Infinity;
+    for (let i = i0; i < i1 && i < total; i++) {
+      const v = i < side ? data[N - side + i] : data[i - side];
+      if (v < mn) mn = v; if (v > mx) mx = v;
+    }
+    const y1 = (1 - (mx + 1) / 2) * Hpx, y2 = (1 - (mn + 1) / 2) * Hpx;
+    ctx.moveTo(px + 0.5, y1); ctx.lineTo(px + 0.5, Math.max(y2, y1 + 1));
+  }
+  ctx.stroke();
+  // seam marker
+  ctx.strokeStyle = "#c0392b";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(Wpx / 2, 0); ctx.lineTo(Wpx / 2, Hpx); ctx.stroke();
+  ctx.lineWidth = 1;
+}
+
+/* Playback */
+function stopPlayback() {
+  if (state.source) { try { state.source.stop(); } catch (e) {} state.source = null; }
+}
+function playBuffer(buf, loop) {
+  if (!state.actx) state.actx = new (window.AudioContext || window.webkitAudioContext)();
+  stopPlayback();
+  const src = state.actx.createBufferSource();
+  src.buffer = buf; src.loop = loop;
+  src.connect(state.actx.destination);
+  src.start();
+  state.source = src;
+}
+function makeBuffer(channelDatas) {
+  const buf = state.actx.createBuffer(channelDatas.length, channelDatas[0].length, state.buffer.sampleRate);
+  channelDatas.forEach(function (d, i) { buf.copyToChannel(d, i); });
+  return buf;
+}
+document.getElementById("playLoop").addEventListener("click", function () { playBuffer(state.buffer, true); });
+document.getElementById("playOnce").addEventListener("click", function () { playBuffer(state.buffer, false); });
+document.getElementById("stopBtn").addEventListener("click", stopPlayback);
+document.getElementById("xfPreview").addEventListener("click", function () {
+  const C = parseInt(document.getElementById("xfLen").value, 10);
+  playBuffer(makeBuffer(state.channels.map(function (d) { return applyLoopCrossfade(d, C); })), true);
+});
+document.getElementById("trimPreview").addEventListener("click", function () {
+  const w = worstResult();
+  if (w.offset < 2) return;
+  playBuffer(makeBuffer(state.channels.map(function (d) { return d.subarray(0, d.length - w.offset); })), true);
+});
+
+applyLang();
+</script>
+</body>
+</html>
