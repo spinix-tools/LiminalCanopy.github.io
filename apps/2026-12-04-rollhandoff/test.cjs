@@ -1,0 +1,8 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const core=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1];const mod={exports:{}};new Function('module',core)(mod);const {evaluate}=mod.exports;
+const m={face:'out',edge:'top',webMin:45,webMax:55,coreID:76,coreTol:1,maxOD:150,gapMin:2,gapMax:4};const s={face:'out',edge:'right',w:40,h:60,web:50,coreID:76,coreOD:82,gap:3,thickness:.15,reserve:500,count:2000};
+let r=evaluate(m,s);assert.equal(r.pass,false);assert.deepEqual(r.rows.filter(x=>!x[1]).map(x=>x[0]),['先出し辺 / Edge','ラベル横幅 / Across','推定外径 / Roll OD']);assert.equal(r.pitch,43);
+r=evaluate(m,{...s,edge:'top',count:1000});assert.equal(r.pass,true);assert.equal(r.pitch,63);
+let n=0;for(const face of ['out','in'])for(const edge of ['top','bottom','right','left'])for(const count of [1,100,1000,5000])for(const thick of [.08,.15,.25]){const q={...s,face,edge,count,thickness:thick};const r=evaluate(m,q);const horizontal=edge==='left'||edge==='right';assert.equal(r.along,horizontal?40:60);assert.equal(r.across,horizontal?60:40);assert.equal(r.rows[0][1],face===m.face);assert.equal(r.rows[1][1],edge===m.edge);const available=Math.PI*((m.maxOD/2)**2-(q.coreOD/2)**2);const fits=k=>(k*r.pitch+q.reserve)*thick<=available;assert.equal(r.rows[6][1],fits(count));if(r.capacity>0)assert.ok(fits(r.capacity));assert.ok(!fits(r.capacity+1));n++}
+for(const change of [{w:0},{count:1.2},{coreOD:75},{thickness:0},{edge:'x'},{gap:NaN}])assert.throws(()=>evaluate(m,{...s,...change}));
+console.log(`PASS: ${n} generated cases, 2 fixed cases, 6 invalid cases`);
