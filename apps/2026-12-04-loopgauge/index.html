@@ -62,6 +62,7 @@
     <p><input type="file" id="fileInput" accept=".wav,audio/wav,audio/x-wav"></p>
   </div>
   <p id="fileInfo"></p>
+  <p id="rateNote" class="note"></p>
 
   <section id="results" class="hidden">
     <h2 data-i18n="seamViewTitle">継ぎ目の波形（末尾 → 先頭）</h2>
@@ -112,9 +113,10 @@
 
   <h2 data-i18n="limitsTitle">できること・限界</h2>
   <ul class="note">
-    <li data-i18n="limit1">段差とずれは、デコードしたサンプルそのものから数えた正確な値です（推定ではありません）。</li>
-    <li data-i18n="limit2">ずれ推定は「本来の周期がファイルより短い」場合（切りすぎ）を、頭の波形と末尾側の波形の相互相関で探します。±2048サンプルまで。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。</li>
+    <li data-i18n="limit1">WAVは原則としてファイル本来のサンプルレートのまま読みます（ブラウザのデコーダによるリサンプルなし）。段差は実測です。対応できない形式だけブラウザのデコーダに頼り、その場合はサンプル数が推定になる旨を表示します。</li>
+    <li data-i18n="limit2">ずれ推定は「本来の周期がファイルより短い」場合（長く切りすぎ）を、頭の波形と末尾側の波形の突き合わせで探します。±2048サンプルまで。報告するのは、続きが32サンプル以上一致し、かつ切った後の段差が実際に半分以下になる候補だけです。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。</li>
     <li data-i18n="limit3">解析はすべてこのブラウザ内で行います。アップロード・外部送信はありません。</li>
+    <li data-i18n="limit4">クロスフェード試聴は、末尾を先頭へブレンドした部分から始まる、フェード長だけ短いループとして構成します。つなぎ目のどこでも、元の素材にある以上の段差は増えません。</li>
   </ul>
 </main>
 
@@ -149,8 +151,16 @@ function toDbfs(amp) { return amp > 0 ? 20 * Math.log10(amp) : -Infinity; }
  * (Raw cross-correlation is not used for the search itself: for smooth,
  * long-period material its peak is too broad to locate the offset to the
  * sample. The continuation error has a sharp minimum at the true offset.)
- * The offset is accepted only when the seam is not already clean and the
- * best E is small (<= 0.02), i.e. there is positive evidence for that trim.
+ *
+ * Acceptance is deliberately strict (review fixes, 2026-12-04):
+ *  - candidates below MIN_OVERLAP samples are never accepted: a match over
+ *    a couple of samples can happen by coincidence on aperiodic material
+ *    and proves nothing;
+ *  - the best E must be small (<= 0.02), i.e. positive evidence;
+ *  - cutting at the candidate must actually improve the seam: the step
+ *    after the trim has to drop below half the current step. A candidate
+ *    that leaves the seam as bad as it was (or makes it worse) is not
+ *    reported.
  */
 function analyzeChannel(data, sampleRate, opts) {
   opts = opts || {};
@@ -169,9 +179,10 @@ function analyzeChannel(data, sampleRate, opts) {
   const wrapCrossesZero = (first !== 0 && last !== 0) ? (Math.sign(first) !== Math.sign(last)) : true;
 
   // Offset search (continuation-error minimization; see header comment).
+  const MIN_OVERLAP = 32; // minimum continuation evidence, in samples
   let bestT = 0, bestErr = Infinity;
   if (jumpDb >= -70) { // a seam that is already clean needs no offset hunt
-    for (let t = 1; t <= W; t++) {
+    for (let t = MIN_OVERLAP; t <= W; t++) {
       const K = Math.min(t, 2048);
       let num = 0, den = 0;
       for (let i = 0; i < K; i++) {
@@ -183,12 +194,18 @@ function analyzeChannel(data, sampleRate, opts) {
       if (e < bestErr) { bestErr = e; bestT = t; }
     }
   }
-  const offset = (bestT >= 1 && bestErr <= 0.02) ? bestT : 0;
+  // Improvement gate: the suggested trim must genuinely shrink the seam
+  // step (to under half). Otherwise the candidate is not reported at all.
+  let offset = 0;
+  let jumpAfterTrim = jump;
+  if (bestT >= MIN_OVERLAP && bestErr <= 0.02) {
+    const jat = Math.abs(data[N - 1 - bestT] - first);
+    if (jat < jump * 0.5) { offset = bestT; jumpAfterTrim = jat; }
+  }
   const offsetCorr = bestErr === Infinity ? 0 : Math.max(0, 1 - bestErr);
-  const jumpAfterTrim = offset > 0 ? Math.abs(data[N - 1 - offset] - first) : jump;
 
   let verdict;
-  if (offset >= 2) verdict = "offset";
+  if (offset > 0) verdict = "offset";
   else if (jumpDb >= -50) verdict = "click";
   else if (jumpDb >= -70) verdict = "near";
   else verdict = "clean";
@@ -206,22 +223,115 @@ function analyzeChannel(data, sampleRate, opts) {
   };
 }
 
-// Crossfade preview data: blend the last C samples toward the first C samples
-// (equal-power), so the wrap transition becomes gradual. Returns a new array.
+// Crossfade preview data, built as a genuinely periodic loop.
+// The last `len` samples are crossfaded into the first `len` samples
+// (equal-power), and the preview loop is that blended portion followed by
+// the head content after the blended portion (data[len .. N-len-1]).
+// The resulting loop is shorter by `len` samples, and every junction —
+// blend interior, blend end, and the wrap — joins samples that were
+// adjacent in the original signal, so no junction step exceeds the steps
+// already present in the material.
+// (Simply fading the tail toward the head in place and then wrapping back
+// to sample 0 is NOT used: the wrap would jump from ~head[len-1] back to
+// head[0], which can be a bigger step than the seam itself.)
 function applyLoopCrossfade(data, C) {
   const N = data.length;
-  const out = new Float32Array(data);
   const len = Math.min(C, Math.floor(N / 2));
+  if (len <= 0) return new Float32Array(data);
+  const out = new Float32Array(N - len);
   for (let i = 0; i < len; i++) {
     const t = (i + 0.5) / len;
     const gOut = Math.cos(t * Math.PI / 2), gIn = Math.sin(t * Math.PI / 2);
-    out[N - len + i] = data[N - len + i] * gOut + data[i] * gIn;
+    out[i] = data[N - len + i] * gOut + data[i] * gIn;
   }
+  for (let i = len; i < N - len; i++) out[i] = data[i];
   return out;
 }
 
+/* Direct WAV parsing (no resampling): scans the RIFF chunks, reads the
+   fmt header (true sample rate, channels, format) and decodes samples at
+   the file's own rate. Supports PCM integer 16/24/32-bit and IEEE float
+   32/64-bit, mono/stereo, including WAVE_FORMAT_EXTENSIBLE wrappers.
+   Returns null for anything else so the caller can fall back to
+   decodeAudioData. */
+function scanWavChunks(buffer) {
+  if (!buffer || buffer.byteLength < 12) return null;
+  const dv = new DataView(buffer);
+  function tag(off) {
+    return String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
+  }
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+  let fmt = null, dataOff = -1, dataLen = 0;
+  let off = 12;
+  while (off + 8 <= buffer.byteLength) {
+    const id = tag(off);
+    const size = dv.getUint32(off + 4, true);
+    const body = off + 8;
+    if (id === "fmt " && size >= 16 && body + 16 <= buffer.byteLength) {
+      fmt = {
+        format: dv.getUint16(body, true),
+        channels: dv.getUint16(body + 2, true),
+        sampleRate: dv.getUint32(body + 4, true),
+        bitsPerSample: dv.getUint16(body + 14, true)
+      };
+      if (fmt.format === 0xFFFE && size >= 40 && body + 40 <= buffer.byteLength) {
+        fmt.format = dv.getUint16(body + 24, true); // extensible SubFormat tag
+      }
+    } else if (id === "data") {
+      dataOff = body;
+      dataLen = Math.min(size, buffer.byteLength - body);
+      if (fmt) break;
+    }
+    if (body + size > buffer.byteLength) break;
+    off = body + size + (size & 1); // chunks are word-aligned
+  }
+  return { fmt: fmt, dataOff: dataOff, dataLen: dataLen, dataView: dv };
+}
+
+// Just the fmt header (or null): used to label fallback-decoded results.
+function sniffWavFmt(buffer) {
+  const s = scanWavChunks(buffer);
+  return s ? s.fmt : null;
+}
+
+function parseWav(buffer) {
+  const s = scanWavChunks(buffer);
+  if (!s || !s.fmt || s.dataOff < 0) return null;
+  const fmt = s.fmt, dv = s.dataView;
+  const ch = fmt.channels;
+  if (ch < 1 || ch > 2 || !(fmt.sampleRate > 0)) return null;
+  let bytesPer = 0, read = null;
+  if (fmt.format === 1 && fmt.bitsPerSample === 16) {
+    bytesPer = 2; read = function (o) { return dv.getInt16(o, true) / 32768; };
+  } else if (fmt.format === 1 && fmt.bitsPerSample === 24) {
+    bytesPer = 3; read = function (o) {
+      let v = dv.getUint8(o) | (dv.getUint8(o + 1) << 8) | (dv.getUint8(o + 2) << 16);
+      if (v & 0x800000) v -= 0x1000000;
+      return v / 8388608;
+    };
+  } else if (fmt.format === 1 && fmt.bitsPerSample === 32) {
+    bytesPer = 4; read = function (o) { return dv.getInt32(o, true) / 2147483648; };
+  } else if (fmt.format === 3 && fmt.bitsPerSample === 32) {
+    bytesPer = 4; read = function (o) { return dv.getFloat32(o, true); };
+  } else if (fmt.format === 3 && fmt.bitsPerSample === 64) {
+    bytesPer = 8; read = function (o) { return dv.getFloat64(o, true); };
+  } else {
+    return null;
+  }
+  const frameSize = bytesPer * ch;
+  const frames = Math.floor(s.dataLen / frameSize);
+  if (frames < 1) return null;
+  const channels = [];
+  for (let c = 0; c < ch; c++) channels.push(new Float32Array(frames));
+  for (let f = 0; f < frames; f++) {
+    const base = s.dataOff + f * frameSize;
+    for (let c = 0; c < ch; c++) channels[c][f] = read(base + c * bytesPer);
+  }
+  return { sampleRate: fmt.sampleRate, channels: channels, format: fmt.format, bitsPerSample: fmt.bitsPerSample };
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { analyzeChannel: analyzeChannel, applyLoopCrossfade: applyLoopCrossfade, ncc: ncc, toDbfs: toDbfs };
+  module.exports = { analyzeChannel: analyzeChannel, applyLoopCrossfade: applyLoopCrossfade, ncc: ncc, toDbfs: toDbfs, parseWav: parseWav, sniffWavFmt: sniffWavFmt };
 }
 /*CORE-END*/
 
@@ -243,9 +353,16 @@ const I18N = {
     xfPreview: "クロスフェードを試聴", trimPreview: "ずれ分を切って試聴",
     previewNote: "試聴はプレビューです。ファイルの書き出しはしません。",
     limitsTitle: "できること・限界",
-    limit1: "段差とずれは、デコードしたサンプルそのものから数えた正確な値です（推定ではありません）。",
-    limit2: "ずれ推定は「本来の周期がファイルより短い」場合（切りすぎ）を、頭の波形と末尾側に残っている続きの波形をサンプル単位で突き合わせて探します。最大2048サンプルまで。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。",
+    limit1: "WAVは原則としてファイル本来のサンプルレートのまま読みます（ブラウザのデコーダによるリサンプルなし）。段差は実測です。対応できない形式だけブラウザのデコーダに頼り、その場合はサンプル数が推定になる旨を表示します。",
+    limit2: "ずれ推定は「本来の周期がファイルより短い」場合（長く切りすぎ）を、頭の波形と末尾側に残っている続きの波形をサンプル単位で突き合わせて探します。最大2048サンプルまで。報告するのは、続きが32サンプル以上一致し、かつ切った後の段差が実際に半分以下になる候補だけです。ループが短く切られすぎている場合は段差として現れますが、ずれ量は出ません。",
     limit3: "解析はすべてこのブラウザ内で行います。アップロード・外部送信はありません。",
+    limit4: "クロスフェード試聴は、末尾を先頭へブレンドした部分から始まる、フェード長だけ短いループとして構成します。つなぎ目のどこでも、元の素材にある以上の段差は増えません。",
+    estimate: "推定",
+    rateEstimateNote: function (fileRate, decRate) {
+      return fileRate
+        ? "この形式はブラウザのデコーダで読みました（ファイル " + fileRate + " Hz → デコード " + decRate + " Hz）。段差はデコード後サンプルの実測ですが、ずれのサンプル数は推定です。"
+        : "この形式はブラウザのデコーダで読みました。ファイル本来のレートを確認できないため、ずれのサンプル数は推定です。";
+    },
     samples: "サンプル", verdictClean: "クリーンなループ",
     verdictCleanD: "段差はほぼ無く、ずれも検出されませんでした。",
     verdictNear: "ほぼクリーン（わずかな段差）",
@@ -261,6 +378,7 @@ const I18N = {
     fixTrim: function (o, ms) { return "末尾から " + o + " サンプル（" + ms + " ms）切ると、位相の合った長さになります。"; },
     fixTrimAfter: function (db) { return "切った後の段差は " + db + " です。"; },
     fixXf: function (len) { return "段差が残る場合は、継ぎ目に " + len + " サンプル程度のクロスフェードをかけると目立たなくなります。"; },
+    fixPerChannel: function (list) { return "ずれがチャンネルごとに違います（" + list + "）。一律に切ると、合っているチャンネルまでずれてしまうので、一括のトリムは勧めません。各チャンネル別に直してください。"; },
     fixNone: "直すところは見つかりませんでした。",
     decodeError: "読み込みに失敗しました。WAVファイルか確認してください。",
     fileMeta: function (name, sr, ch, len, sec) { return name + " — " + sr + " Hz / " + ch + " ch / " + len + " サンプル（" + sec + " 秒）"; }
@@ -281,9 +399,16 @@ const I18N = {
     xfPreview: "Preview crossfade", trimPreview: "Preview trimmed",
     previewNote: "Previews only — nothing is exported.",
     limitsTitle: "What it does / limits",
-    limit1: "The step and the offset are counted directly from the decoded samples — exact values, not estimates.",
-    limit2: "The offset search finds the case where the true period is shorter than the file (cut too long), by matching the head sample-by-sample against the continuation still present in the tail region, up to 2048 samples. A loop cut too short shows up as a seam step, but no offset value.",
+    limit1: "WAV files are normally read at the file's own sample rate, with no resampling by the browser decoder; the seam step is measured. Only formats the built-in parser cannot handle go through the browser decoder, and then the sample counts are labelled as estimates.",
+    limit2: "The offset search finds the case where the true period is shorter than the file (cut too long), by matching the head sample-by-sample against the continuation still present in the tail region, up to 2048 samples. A candidate is reported only when the continuation matches over at least 32 samples and the step after trimming actually drops to under half. A loop cut too short shows up as a seam step, but no offset value.",
     limit3: "All analysis runs in this browser. No upload, no external calls.",
+    limit4: "The crossfade preview is built as a loop shortened by the fade length, starting from the portion where the tail is blended into the head. No junction in it has a larger step than the steps already present in the material.",
+    estimate: "estimate",
+    rateEstimateNote: function (fileRate, decRate) {
+      return fileRate
+        ? "This format was read with the browser decoder (file " + fileRate + " Hz → decoded " + decRate + " Hz). The seam step is measured on the decoded samples, but offset sample counts are estimates."
+        : "This format was read with the browser decoder. The file's original rate could not be confirmed, so offset sample counts are estimates.";
+    },
     samples: "samples", verdictClean: "Clean loop",
     verdictCleanD: "No meaningful step and no offset detected.",
     verdictNear: "Nearly clean (small step)",
@@ -299,6 +424,7 @@ const I18N = {
     fixTrim: function (o, ms) { return "Trim " + o + " samples (" + ms + " ms) from the end to reach the phase-matched length."; },
     fixTrimAfter: function (db) { return "Step after trimming: " + db + "."; },
     fixXf: function (len) { return "If a step remains, a crossfade of about " + len + " samples across the seam will hide it."; },
+    fixPerChannel: function (list) { return "The offset differs per channel (" + list + "). A uniform trim would push the channels that are already right out of alignment, so no single trim is suggested — fix each channel separately."; },
     fixNone: "Nothing to fix was found.",
     decodeError: "Could not read the file. Please check that it is a WAV file.",
     fileMeta: function (name, sr, ch, len, sec) { return name + " — " + sr + " Hz / " + ch + " ch / " + len + " samples (" + sec + " s)"; }
@@ -317,7 +443,8 @@ document.getElementById("langBtn").addEventListener("click", function () {
   applyLang();
 });
 
-const state = { buffer: null, channels: [], results: [], actx: null, source: null, fileName: "" };
+const state = { buffer: null, channels: [], results: [], actx: null, source: null, fileName: "",
+  estimate: false, fileRate: null, decodedRate: null, uniformOffset: 0 };
 
 function fmtDb(db) { return db === -Infinity ? "-∞ dBFS" : db.toFixed(1) + " dBFS"; }
 function fmtAmp(a) { return a.toFixed(5); }
@@ -337,29 +464,49 @@ async function loadFile(file) {
   try {
     if (!state.actx) state.actx = new (window.AudioContext || window.webkitAudioContext)();
     const arr = await file.arrayBuffer();
-    const buf = await state.actx.decodeAudioData(arr);
+    // Prefer the direct WAV parser: samples and counts stay at the file's
+    // own rate. decodeAudioData is only a fallback for formats the parser
+    // does not handle, and then counts may be in decoded-rate samples.
+    let parsed = null;
+    try { parsed = parseWav(arr); } catch (e) { parsed = null; }
+    let buf = null, rate = 0, chanData = [];
+    if (parsed) {
+      rate = parsed.sampleRate;
+      chanData = parsed.channels;
+      buf = state.actx.createBuffer(chanData.length, chanData[0].length, rate);
+      chanData.forEach(function (d, i) { buf.copyToChannel(d, i); });
+      state.estimate = false;
+      state.fileRate = rate;
+      state.decodedRate = rate;
+    } else {
+      const fmt = sniffWavFmt(arr);
+      buf = await state.actx.decodeAudioData(arr);
+      rate = buf.sampleRate;
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) chanData.push(buf.getChannelData(ch));
+      state.fileRate = fmt ? fmt.sampleRate : null;
+      state.decodedRate = rate;
+      // Counts are exact only if the decoder demonstrably did not resample.
+      state.estimate = !(state.fileRate && state.fileRate === rate);
+    }
     state.buffer = buf;
     state.fileName = file.name;
-    state.channels = [];
-    state.results = [];
-    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-      const d = buf.getChannelData(ch);
-      state.channels.push(d);
-      state.results.push(analyzeChannel(d, buf.sampleRate, {}));
-    }
+    state.channels = chanData;
+    state.results = chanData.map(function (d) { return analyzeChannel(d, rate, {}); });
     const sel = document.getElementById("chanSel");
     sel.innerHTML = "";
-    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    for (let ch = 0; ch < chanData.length; ch++) {
       const o = document.createElement("option");
       o.value = ch; o.textContent = "ch " + (ch + 1);
       sel.appendChild(o);
     }
+    const shownRate = state.fileRate || rate;
     document.getElementById("fileInfo").textContent =
-      t("fileMeta")(file.name, buf.sampleRate, buf.numberOfChannels, buf.length, buf.duration.toFixed(3));
+      t("fileMeta")(file.name, shownRate, chanData.length, chanData[0].length, (chanData[0].length / shownRate).toFixed(3));
     document.getElementById("results").classList.remove("hidden");
     renderAll();
   } catch (err) {
     document.getElementById("fileInfo").textContent = t("decodeError");
+    document.getElementById("rateNote").textContent = "";
   }
 }
 
@@ -378,6 +525,7 @@ function renderAll() {
     const tr = document.createElement("tr");
     const off = r.offset > 0
       ? r.offset + " " + t("samples") + " (" + r.offsetMs.toFixed(2) + " ms, " + t("corr") + " " + r.offsetCorr.toFixed(3) + ")"
+        + (state.estimate ? " — " + t("estimate") : "")
       : t("offsetNone");
     const slope = (r.slopeMatch === null ? t("slopeNa") : r.slopeMatch ? t("slopeOk") : t("slopeNg"))
       + " / " + (r.wrapCrossesZero ? t("zcYes") : t("zcNo"));
@@ -400,13 +548,30 @@ function renderAll() {
   document.getElementById("verdictLabel").textContent = t(vmap[w.verdict][0]);
   document.getElementById("verdictDetail").textContent = t(vmap[w.verdict][1]);
 
-  // Fix suggestions
+  // Rate honesty note (fallback decoding only)
+  document.getElementById("rateNote").textContent =
+    state.estimate ? t("rateEstimateNote")(state.fileRate, state.decodedRate) : "";
+
+  // Fix suggestions. A single uniform trim is offered only when every
+  // channel's offset estimate agrees within a few samples; if they
+  // disagree, cutting uniformly would misalign the channels that are
+  // already right, so per-channel values are shown instead.
+  const offs = state.results.map(function (r) { return r.offset; });
+  const anyOff = offs.some(function (o) { return o > 0; });
+  const spread = offs.length ? Math.max.apply(null, offs) - Math.min.apply(null, offs) : 0;
+  const agree = anyOff && spread <= 4;
+  state.uniformOffset = agree ? w.offset : 0;
   const fixes = [];
-  if (w.offset >= 2) {
-    fixes.push(t("fixTrim")(w.offset, w.offsetMs.toFixed(2)));
+  if (anyOff && !agree) {
+    const list = state.results.map(function (r, i) {
+      return "ch" + (i + 1) + ": " + (r.offset > 0 ? r.offset + " " + t("samples") : t("offsetNone"));
+    }).join(", ");
+    fixes.push(t("fixPerChannel")(list));
+  } else if (agree) {
+    fixes.push(t("fixTrim")(w.offset, w.offsetMs.toFixed(2)) + (state.estimate ? " (" + t("estimate") + ")" : ""));
     fixes.push(t("fixTrimAfter")(fmtDb(w.jumpAfterTrimDb)));
   }
-  if (w.jumpDb >= -70 && !(w.offset >= 2 && w.jumpAfterTrimDb < -70)) {
+  if (w.jumpDb >= -70 && !(agree && w.jumpAfterTrimDb < -70)) {
     const len = w.jumpDb >= -40 ? 1024 : w.jumpDb >= -60 ? 512 : 256;
     fixes.push(t("fixXf")(len));
   }
@@ -416,7 +581,7 @@ function renderAll() {
     fixes.forEach(function (f) { const li = document.createElement("li"); li.textContent = f; ul.appendChild(li); });
     document.getElementById("fixBody").appendChild(ul);
   }
-  document.getElementById("trimPreview").disabled = !(w.offset >= 2);
+  document.getElementById("trimPreview").disabled = !agree;
 
   drawSeam();
 }
@@ -488,9 +653,9 @@ document.getElementById("xfPreview").addEventListener("click", function () {
   playBuffer(makeBuffer(state.channels.map(function (d) { return applyLoopCrossfade(d, C); })), true);
 });
 document.getElementById("trimPreview").addEventListener("click", function () {
-  const w = worstResult();
-  if (w.offset < 2) return;
-  playBuffer(makeBuffer(state.channels.map(function (d) { return d.subarray(0, d.length - w.offset); })), true);
+  const o = state.uniformOffset;
+  if (!o) return;
+  playBuffer(makeBuffer(state.channels.map(function (d) { return d.subarray(0, d.length - o); })), true);
 });
 
 applyLang();
