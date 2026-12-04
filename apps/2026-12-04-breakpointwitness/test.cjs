@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');const c=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').split('<script>')[1].split('</script>')[0],c);const {parse,audit,ticks}=c;
+const plain=x=>JSON.parse(JSON.stringify(x));
+const A=parse('mobile,*,767,[]\ntablet,768,1024,[]\ndesktop,1024,*,[]'),B=parse('mobile,*,768,[)\ntablet,768,1024,[)\ndesktop,1024,*,[]'),r=audit(A,B,320000,1440000);
+assert.equal(r.length,9);assert.equal(r.filter(x=>!x.A.length).length,1);assert.equal(r.filter(x=>x.A.length>1).length,1);assert.equal(r.filter(x=>x.B.length!==1).length,0);assert.equal(r.filter(x=>x.changed).length,2);
+for(const s of ['a,1,0,[]','a,1,1,()','a,*,1,xx','a,1.0001,2,[]','a,0,1,[]\na,1,2,[]','a,0,10001,[]'])assert.throws(()=>parse(s));assert.equal(ticks('767.999'),767999);assert.throws(()=>audit([],[],2,1));
+// Independent reference: enumerate every half-tick in a small domain,
+// test membership using explicit sets; locate the unique output atom.
+let seed=5129;const rand=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)>>>8)%n;
+for(let k=0;k<500;k++){function gen(){return Array.from({length:rand(8)},(_,i)=>{let lo=rand(21),hi=lo+rand(21-lo);const li=lo===hi||!!rand(2),ri=lo===hi||!!rand(2);return {name:'R'+i,lo:rand(5)?lo:null,hi:rand(5)?hi:null,li,ri}})}const a=gen(),b=gen(),atoms=audit(a,b,0,20);const sets=rs=>rs.map(r=>{const allowed=new Set();for(let j=r.lo===null?0:2*r.lo+(r.li?0:1);j<=(r.hi===null?40:2*r.hi-(r.ri?0:1));j++)allowed.add(j);return [r.name,allowed]});const as=sets(a),bs=sets(b);for(let w=0;w<=40;w++){const hits=atoms.filter(x=>x.point?2*x.a===w:2*x.a<w&&w<2*x.b);assert.equal(hits.length,1);const x=hits[0];for(const [key,s] of [['A',as],['B',bs]])assert.deepEqual(plain(x[key]),s.filter(z=>z[1].has(w)).map(z=>z[0]).sort());assert.equal(x.changed,JSON.stringify(x.A)!==JSON.stringify(x.B))}}
+const max=Array.from({length:60},(_,i)=>({name:'R'+i,lo:2*i+1,hi:2*i+2,li:true,ri:false}));assert.equal(audit(max,max.map(x=>({...x,lo:x.lo+150,hi:x.hi+150})),0,300).length,483);
+console.log('PASS 500 generated pairs / 20,500 half-tick witnesses; 6 invalid rows, sample and 60+60 boundary.');
