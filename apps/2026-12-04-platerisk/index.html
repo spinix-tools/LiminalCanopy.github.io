@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PlateRisk — 3D print batch planner</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ef;color:#20372f;font:16px/1.55 system-ui,sans-serif}main{max-width:1060px;margin:auto;padding:24px 16px 48px}header{border-bottom:1px solid #bcc9bf;margin-bottom:20px}h1{font-size:clamp(28px,5vw,46px);margin:0}h2{font-size:19px;margin:0 0 12px}.eyebrow{font-size:12px;letter-spacing:.15em;color:#506b5f}p{margin:8px 0 16px}.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.panel{min-width:0;background:white;border:1px solid #d6ded6;border-radius:14px;padding:18px}label{display:block;font-weight:600;margin-top:12px}input,textarea,button{font:inherit}input,textarea{width:100%;border:1px solid #9eb2a7;padding:9px;border-radius:6px;background:#fbfcfa;color:inherit}textarea{min-height:180px;font:14px/1.6 ui-monospace,monospace;resize:vertical}button{border:1px solid #315c4c;background:#315c4c;color:white;padding:10px 14px;border-radius:8px;cursor:pointer}button.secondary{background:white;color:#315c4c}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.fields,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric{padding:12px;background:#edf3ee;border-radius:8px}.metric strong{display:block;font-size:25px;overflow-wrap:anywhere}.muted,small{color:#52645b;font-size:13px}.plate{border-top:1px solid #d6ded6;padding:12px 0;overflow-wrap:anywhere}.bar{height:10px;background:#dce6dd;border-radius:5px;overflow:hidden;margin:5px 0}.bar span{display:block;height:100%;background:#397b66}.error{color:#a13724;white-space:pre-wrap}.comparison{margin:12px 0}.comparison div{overflow-wrap:anywhere}footer{margin-top:20px;color:#52645b;font-size:13px}@media(max-width:720px){.layout{grid-template-columns:1fr}main{padding:16px 12px}.panel{padding:14px}}
+</style>
+<main><header><div class="eyebrow">PLATERISK / PRINT PRODUCTION LAB</div><h1>造形バッチの失敗リスク設計</h1><p>まとめて印刷する時間節約と、全滅時の再印刷負担を比較。異なる部品をどのプレートにまとめるか計算します。</p></header>
+<div class="layout"><section class="panel"><h2>01 / 部品と条件</h2><label for="parts">部品一覧（TSV：名前、造形分、失敗率%）</label><small>1行1個、最大12個。列はタブ区切り。失敗率は仮定値または記録からの推定。</small><textarea id="parts" spellcheck="false"></textarea><div class="fields"><div><label for="setup">各試行の準備時間（分）</label><input id="setup" type="number" min="0" max="1440" step="any" value="20"></div><div><label for="capacity">1プレートの最大個数</label><input id="capacity" type="number" min="1" max="12" step="1" value="4"></div></div><label for="common">プレート共通の失敗率（%）</label><input id="common" type="number" min="0" max="99" step="any" value="2"><div class="actions"><button id="run">最適な分割を計算</button><button class="secondary" id="sample">サンプルに戻す</button></div><p id="error" class="error" role="alert"></p><p class="muted">全部品が成功した場合のみそのプレートを完了とし、失敗時は同じプレート全体を最初から再試行する仮想モデルです。実機の配置や安全性はスライサーで別途確認してください。</p></section>
+<section class="panel" aria-live="polite"><h2>02 / 比較と分割案</h2><div id="results">条件を入力して計算してください。</div><div class="actions"><button id="save" class="secondary" disabled>JSONレポート保存</button></div></section></div><footer>ローカル計算のみ・外部通信なし。期待値であり、納期保証ではありません。複数部品の時間は加算近似。配置・干渉・材料互換性・途中停止・部分回収は評価しません。</footer></main>
+<script>
+'use strict';
+const SAMPLE='Bracket A\t25\t2\nBracket B\t25\t2\nCase\t65\t3\nClip\t10\t25\nCap\t15\t18\nStand\t45\t2';
+function parse(text,setup,capacity,common){
+ const num=(v,min,max)=>{if(String(v).trim()===''||!Number.isFinite(Number(v))||Number(v)<min||Number(v)>max)throw Error('数値の範囲または形式が不正です');return Number(v)};
+ const lines=text.trim().split(/\r?\n/);if(lines.length>12||!text.trim())throw Error('部品は1〜12個にしてください');
+ const parts=lines.map((line,i)=>{const a=line.split('\t');if(a.length!==3||!a[0].trim()||a[0].length>100)throw Error(`${i+1}行目：名前・分・失敗率をタブで区切ってください`);return {name:a[0].trim(),minutes:num(a[1],0.01,10080),risk:num(a[2],0,99)/100}});
+ const cap=num(capacity,1,12);if(!Number.isInteger(cap))throw Error('最大個数は整数にしてください');return {parts,setup:num(setup,0,1440),capacity:cap,common:num(common,0,99)/100};
+}
+function optimize(cfg){
+ const {parts,setup,capacity,common}=cfg,n=parts.length,N=1<<n,all=N-1,info=Array(N),dp=new Float64Array(N).fill(Infinity),pick=new Int32Array(N);dp[0]=0;
+ info[0]={count:0,minutes:0,success:1};for(let m=1;m<N;m++){const bit=m&-m,i=31-Math.clz32(bit),prev=info[m^bit],count=prev.count+1,minutes=prev.minutes+parts[i].minutes,success=prev.success*(1-parts[i].risk);info[m]={count,minutes,success,attempt:setup+minutes,expected:(setup+minutes)/(success*(1-common))};}
+ for(let m=1;m<N;m++){const first=m&-m;for(let s=m;s;s=(s-1)&m){if(!(s&first)||info[s].count>capacity)continue;const v=info[s].expected+dp[m^s];if(v<dp[m]){dp[m]=v;pick[m]=s;}}}
+ const plate=m=>({indices:parts.map((_,i)=>i).filter(i=>m&(1<<i)),attempt:info[m].attempt,success:info[m].success*(1-common),expected:info[m].expected});
+ const plan=[];for(let m=all;m;m^=pick[m])plan.push(plate(pick[m]));
+ const ordered=[];for(let i=0;i<n;i+=capacity){let m=0;for(let j=i;j<Math.min(i+capacity,n);j++)m|=1<<j;ordered.push(plate(m));}
+ const single=parts.map((_,i)=>plate(1<<i)),sum=p=>p.reduce((v,r)=>v+r.expected,0);
+ return {plan,ordered,single,expected:sum(plan),orderedExpected:sum(ordered),singleExpected:sum(single)};
+}
+if(typeof module!=='undefined')module.exports={parse,optimize,SAMPLE};
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id),fmt=v=>v.toLocaleString('ja-JP',{maximumFractionDigits:1}),out=$('results');let report=null;
+ function el(tag,t,cls){const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e;}
+ function invalidate(){report=null;$('save').disabled=true;out.textContent='入力変更後は再計算してください。';$('error').textContent='';}
+ function run(){invalidate();try{const cfg=parse($('parts').value,$('setup').value,$('capacity').value,$('common').value),r=optimize(cfg);report={model:'whole-plate independent retries',config:cfg,...r};out.replaceChildren();const metrics=el('div',undefined,'metrics');for(const [label,v] of [['最適案の期待分',fmt(r.expected)],['行順案からの削減',fmt(100*(1-r.expected/r.orderedExpected))+'%']]){const m=el('div',undefined,'metric');m.append(el('small',label),el('strong',v));metrics.append(m)}out.append(metrics);
+ const max=Math.max(r.orderedExpected,r.singleExpected,r.expected);for(const [name,v] of [['入力順で最大個数まで',r.orderedExpected],['全て個別',r.singleExpected],['最適分割',r.expected]]){const d=el('div',undefined,'comparison'),bar=el('div',undefined,'bar'),fill=el('span');fill.style.width=100*v/max+'%';bar.append(fill);d.append(el('div',name+'：'+fmt(v)+' 分'),bar);out.append(d)}
+ out.append(el('h2','プレート別計画'));r.plan.forEach((p,i)=>{const d=el('div',undefined,'plate');d.append(el('strong',`Plate ${i+1} · ${p.indices.map(j=>cfg.parts[j].name).join(' / ')}`),el('div',`1試行 ${fmt(p.attempt)}分 ｜ 成功率 ${fmt(100*p.success)}% ｜ 期待 ${fmt(p.expected)}分`, 'muted'));out.append(d)});$('save').disabled=false;
+ }catch(e){$('error').textContent=e.message;out.textContent='計算できません。入力を確認してください。'}}
+ function sample(){$('parts').value=SAMPLE;$('setup').value=20;$('capacity').value=4;$('common').value=2;run();}
+ for(const id of ['parts','setup','capacity','common'])$(id).addEventListener('input',invalidate);$('run').addEventListener('click',run);$('sample').addEventListener('click',sample);$('save').addEventListener('click',()=>{if(!report)return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a');a.href=url;a.download='platerisk-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});sample();
+}
+</script></html>
