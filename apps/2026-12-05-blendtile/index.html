@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlendTile | 釉薬ブレンド秤量表</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1eee6;color:#263c36;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:22px}header{background:#253e36;color:#f8f3e5;padding:26px;border-radius:18px}h1{font-size:clamp(28px,5vw,44px);margin:0;line-height:1.2}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}.tag{font-size:12px;letter-spacing:.18em;color:#d6c3a1}.panel{background:#fffdf7;border:1px solid #d9d8ce;border-radius:16px;padding:20px;margin-top:16px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}label{display:block;font-size:14px;font-weight:650}input,select{display:block;width:100%;font:inherit;border:1px solid #aab6a9;background:white;color:#263c36;border-radius:8px;padding:9px;margin-top:4px}button{font:inherit;font-weight:700;padding:10px 15px;border:1px solid #345c4c;background:#345c4c;color:white;border-radius:9px;cursor:pointer}button.secondary{background:transparent;color:#345c4c}button:disabled{opacity:.45;cursor:default}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.muted{font-size:13px;color:#52665d}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px}.metric{background:#e9eee5;padding:12px;border-radius:10px}.metric strong{display:block;font-size:24px;font-variant-numeric:tabular-nums}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:14px}th,td{text-align:right;padding:8px;border-bottom:1px solid #e1e3d9}th:first-child,td:first-child{text-align:left}.bad{color:#a13c25;font-weight:bold}.ok{color:#26634c;font-weight:bold}.bar{display:flex;height:10px;border-radius:4px;overflow:hidden;min-width:70px;background:#e5e5dc}.bar i:first-child{background:#577f71}.bar i:last-child{background:#c59262}#error{color:#a13c25}footer{font-size:13px;margin:16px 0;color:#52665d}@media print{body{background:white}main{padding:0}.actions,footer{display:none}.panel{break-inside:avoid}.scroll{overflow:visible}header{background:white;color:black}.tag{color:#555}}
+</style>
+<main><header><div class="tag">STUDIO TOOL / 01</div><h1>BlendTile</h1><p>釉薬ラインブレンドの秤量表 / Wet-stock blend planner</p><p>異なる固形分濃度の原液 A・B を、乾燥重量比で混ぜるための計算。</p></header>
+<section class="panel"><h2>01 / 原液と試験条件</h2><form id="form"><div class="fields">
+<label>A 固形分（重量%）<input id="a" type="number" min="1" max="100" step="any" value="50" required></label>
+<label>B 固形分（重量%）<input id="b" type="number" min="1" max="100" step="any" value="40" required></label>
+<label>A 在庫（湿重量 g）<input id="sa" type="number" min="0" max="100000" step="any" value="100" required></label>
+<label>B 在庫（湿重量 g）<input id="sb" type="number" min="0" max="100000" step="any" value="125" required></label>
+<label>1試料の目標乾燥重量（g）<input id="mass" type="number" min="0.1" max="1000" step="any" value="20" required></label>
+<label>秤の表示刻み（g）<select id="step"><option>0.01</option><option selected>0.1</option><option>1</option><option>5</option></select></label>
+<label>B の目標乾燥重量比（%）<input id="ratios" value="0,25,50,75,100" required aria-describedby="hint"></label>
+<label>各比率の試料数<input id="reps" type="number" min="1" max="20" step="1" value="1" required></label>
+<label>比率許容誤差（百分点）<input id="tol" type="number" min="0" max="100" step="any" value="0.5" required></label>
+<label>乾燥重量許容誤差（g）<input id="mtol" type="number" min="0" max="1000" step="any" value="0.2" required></label></div><p id="hint" class="muted">比率は半角カンマ区切りで1〜21件、重複可。試料ごとに別々に秤量する前提。固形分は湿重量に対する乾燥残分の重量比であり、比重ではありません。</p><div class="actions"><button type="submit">計算する</button><button type="reset" class="secondary">初期値に戻す</button></div></form><p id="error" role="alert"></p></section>
+<section class="panel" id="output" hidden aria-live="polite"><h2>02 / 必要原液と不足</h2><div class="summary" id="summary"></div><p id="status"></p><h2>03 / 秤量指示（1試料あたり）</h2><p class="muted">A = 緑、B = 茶。比率バーは乾燥重量の構成で、焼成色の予測ではありません。理想湿重量に最も近い秤の刻みに各原液を独立して丸めます。</p><div class="scroll"><table><thead><tr><th>ID</th><th>目標B%</th><th>湿A g</th><th>湿B g</th><th>乾燥g</th><th>実B%</th><th>誤差 pp</th><th>構成</th><th>判定</th></tr></thead><tbody id="rows"></tbody></table></div><div class="actions"><button id="csv">CSV保存</button><button id="json" class="secondary">JSON保存</button><button id="print" class="secondary">印刷</button></div></section>
+<footer>物理的な調合・焼成・食器安全性を保証しません。実測した固形分を使用し、材料の安全データシートと工房の手順に従ってください。外部通信・アカウント・自動保存なし。</footer></main>
+<script id="core">
+function plan(p){
+ const ranges={a:[1,100],b:[1,100],sa:[0,100000],sb:[0,100000],mass:[.1,1000],reps:[1,20],tol:[0,100],mtol:[0,1000]};
+ for(const [k,[lo,hi]] of Object.entries(ranges))if(!Number.isFinite(p[k])||p[k]<lo||p[k]>hi)throw Error('入力範囲を確認: '+k);
+ if(!Number.isInteger(p.reps)||![.01,.1,1,5].includes(p.step)||!Array.isArray(p.ratios)||p.ratios.length<1||p.ratios.length>21||p.ratios.some(r=>!Number.isFinite(r)||r<0||r>100))throw Error('刻み・試料数・比率を確認してください。');
+ const round=x=>Math.round(x/p.step+1e-10),rows=p.ratios.map((target,i)=>{
+  const idealA=p.mass*(100-target)/p.a,idealB=p.mass*target/p.b,ua=round(idealA),ub=round(idealB),wa=ua*p.step,wb=ub*p.step,da=wa*p.a/100,db=wb*p.b/100,dry=da+db,actual=dry?100*db/dry:null,error=actual===null?null:actual-target;
+  return {id:'T'+String(i+1).padStart(2,'0'),target,idealA,idealB,ua,ub,wa,wb,dry,actual,error,pass:error!==null&&Math.abs(error)<=p.tol+1e-9&&Math.abs(dry-p.mass)<=p.mtol+1e-9};
+ });
+ const totalA=rows.reduce((s,r)=>s+r.ua,0)*p.reps*p.step,totalB=rows.reduce((s,r)=>s+r.ub,0)*p.reps*p.step,shortA=Math.max(0,totalA-p.sa),shortB=Math.max(0,totalB-p.sb);
+ return {rows,totalA,totalB,shortA,shortB,stockOK:shortA<=1e-9&&shortB<=1e-9,passCount:rows.filter(r=>r.pass).length};
+}
+function csvText(p,r){return ['id,repeat,target_B_pct,wet_A_g,wet_B_g,dry_total_g,actual_B_pct,error_pp,within_tolerance',...r.rows.flatMap(x=>Array.from({length:p.reps},(_,i)=>[x.id,i+1,x.target,x.wa.toFixed(2),x.wb.toFixed(2),x.dry.toFixed(6),x.actual===null?'':x.actual.toFixed(6),x.error===null?'':x.error.toFixed(6),x.pass].join(',')))].join('\n')+'\n'}
+if(typeof module!=='undefined')module.exports={plan,csvText};
+</script><script>
+const $=id=>document.getElementById(id),form=$('form'),keys=['a','b','sa','sb','mass','step','reps','tol','mtol'];let current=null;
+const fmt=x=>x===null?'—':Number(x.toFixed(4)).toString();
+function invalidate(){current=null;$('output').hidden=true;$('error').textContent=''}
+function run(){invalidate();try{if(!form.checkValidity())throw Error('入力欄の範囲を確認してください。');const p=Object.fromEntries(keys.map(k=>[k,Number($(k).value)]));p.ratios=$('ratios').value.split(',').map(s=>s.trim()===''?NaN:Number(s));const r=plan(p);current={p,r};$('summary').innerHTML=[['A 必要量',r.totalA],['B 必要量',r.totalB],['A 不足',r.shortA],['B 不足',r.shortB]].map(([k,v])=>'<div class="metric">'+k+'<strong>'+fmt(v)+' g</strong></div>').join('');$('status').textContent=(r.stockOK?'在庫充足':'在庫不足')+' / 許容範囲内 '+r.passCount+' / '+r.rows.length+' 比率（各 '+p.reps+' 試料）';$('status').className=r.stockOK&&r.passCount===r.rows.length?'ok':'bad';$('rows').innerHTML=r.rows.map(x=>'<tr><td>'+x.id+'</td>'+[x.target,x.wa,x.wb,x.dry,x.actual,x.error].map(v=>'<td>'+fmt(v)+'</td>').join('')+'<td><div class="bar" aria-hidden="true"><i style="width:'+(x.actual===null?0:100-x.actual)+'%"></i><i style="width:'+(x.actual??0)+'%"></i></div></td><td class="'+(x.pass?'ok':'bad')+'">'+(x.pass?'範囲内':'要再検討')+'</td></tr>').join('');$('output').hidden=false}catch(e){$('error').textContent=e.message}}
+form.addEventListener('submit',e=>{e.preventDefault();run()});form.addEventListener('input',invalidate);form.addEventListener('reset',()=>{invalidate();setTimeout(run,0)});
+function save(name,type,body){const url=URL.createObjectURL(new Blob([body],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+$('csv').onclick=()=>{if(current)save('blendtile.csv','text/csv;charset=utf-8','\ufeff'+csvText(current.p,current.r))};$('json').onclick=()=>{if(current)save('blendtile.json','application/json',JSON.stringify(current,null,2))};$('print').onclick=()=>window.print();run();
+</script></html>
