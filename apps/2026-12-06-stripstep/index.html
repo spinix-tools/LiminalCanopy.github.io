@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StripStep | 段階露光の設計</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2efe8;color:#252923;font:16px/1.6 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:28px 18px}header{border-bottom:1px solid #b9b9ac;margin-bottom:24px}small,.muted{color:#62685d}h1{font-size:clamp(28px,5vw,44px);letter-spacing:-.04em;margin:6px 0}h2{font-size:20px;margin:0 0 12px}section{background:#fffefa;border:1px solid #d4d5c9;border-radius:12px;padding:20px;margin:16px 0}.fields,.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}label{display:block;font-size:14px;font-weight:600}input{width:100%;font:inherit;padding:9px;border:1px solid #a4ac9e;border-radius:6px;background:#fff;color:#252923}button{font:inherit;border:1px solid #315d4e;border-radius:7px;padding:9px 14px;background:#315d4e;color:#fff;cursor:pointer}button.secondary{background:white;color:#315d4e}button:disabled{opacity:.45;cursor:not-allowed}.buttons{display:flex;flex-wrap:wrap;gap:9px;margin-top:16px}.metric{border:1px solid #d4d5c9;padding:12px;border-radius:8px}.metric strong{display:block;font-size:22px}.ok{color:#255b42}.bad{color:#9d4129}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}th,td{text-align:right;padding:9px;border-bottom:1px solid #ddd}th:first-child,td:first-child{text-align:left}th{background:#e8eae2}.strip{display:flex;min-height:48px;margin:12px 0;overflow:hidden;border-radius:6px}.strip span{flex:1;text-align:center;padding:12px 2px;color:white;font-weight:600;font-size:13px}.note{font-size:14px}#error{color:#9d4129;white-space:pre-wrap}@media print{body{background:white}.controls,.buttons{display:none}section{break-inside:avoid}}
+</style>
+<main><header><small>PHOTO DARKROOM / FIELD NOTES 01</small><h1>StripStep</h1><p>段階露光を、手持ちのタイマーで再現できる指示表に。</p></header>
+<section class="controls"><h2>01　露光と機材の条件</h2><form id="form"><div class="fields">
+<label>最短目標露光（秒）<input id="base" type="number" min="0.1" max="600" step="any" value="4" required></label>
+<label>段間隔（stop）<input id="step" type="number" min="0.05" max="2" step="any" value="0.3333333333" required></label>
+<label>区画数（2–12）<input id="count" type="number" min="2" max="12" step="1" value="6" required></label>
+<label>タイマー刻み（秒）<input id="tick" type="number" min="0.01" max="10" step="any" value="1" required></label>
+<label>最短設定時間（秒）<input id="min" type="number" min="0.01" max="60" step="any" value="2" required></label>
+<label>1回の実効時間補正（秒）<input id="offset" type="number" min="-5" max="5" step="any" value="0" required></label>
+<label>許容誤差（±stop）<input id="tol" type="number" min="0" max="1" step="any" value="0.1" required></label>
+</div><p class="note muted">実効時間＝設定時間＋補正値。補正値は実測済みの場合のみ入力（未測定なら0）。点灯ごとに同じ補正が加わる近似です。</p><div class="buttons"><button type="submit">計画を比較</button><button type="button" class="secondary" id="reset">サンプルに戻す</button></div><p id="error" role="alert"></p></form></section>
+<section id="result" aria-live="polite" hidden><h2>02　実行可能性</h2><div class="cards" id="cards"></div><div class="strip" id="strip"></div><small>区画の順序を示す模式図（濃度の予測ではありません）。</small><p id="advice"></p><h2>03　設定時間・累積時間</h2><div class="scroll"><table><thead><tr><th>区画</th><th>目標 秒</th><th>個別丸め増分 秒</th><th>丸め累積 秒*</th><th>累積案 設定 秒</th><th>累積案 実効 秒</th><th>独立案 設定 秒</th><th>独立案 実効 秒</th></tr></thead><tbody id="rows"></tbody></table></div><p class="note">* 最短設定時間も守って各増分を独立丸めした比較案。累積案：全区画を露光後、左から1区画ずつ覆い、次の設定時間で露光。独立案：毎回1区画だけ露光（他は覆う）。</p><div class="buttons"><button id="csv">CSV保存</button><button class="secondary" id="print">印刷</button></div></section>
+<p class="note muted">計算は準備用です。画面光は印画紙を感光させる場合があります。暗室での端末使用は推奨しません。印刷した指示表を使用し、実機・紙・光源で検証してください。物理的露光量、発色、濃度、相反則不軌は保証しません。通信・登録なし。</p></main>
+<script id="core">
+function solve(p){
+ const {base,step,count,tick,min,offset,tol}=p;
+ const bounds=[[base,.1,600],[step,.05,2],[count,2,12],[tick,.01,10],[min,.01,60],[offset,-5,5],[tol,0,1]];
+ if(bounds.some(([v,l,h])=>!Number.isFinite(v)||v<l||v>h)||!Number.isInteger(count))throw Error('入力範囲を確認してください。');
+ const goals=Array.from({length:count},(_,i)=>base*2**(step*i));
+ if(goals.at(-1)>3600)throw Error('最長目標露光は3600秒以下にしてください。');
+ const eps=1e-8, q=Math.max(1,Math.ceil(min/tick-eps),Math.floor((-offset)/tick+eps)+1);
+ const nearest=(x,l,h)=>Math.max(l,Math.min(h,Math.round(x)));
+ const ranges=(n)=>goals.map((g,i)=>{let c=n?i+1:1;return [Math.max(q,Math.ceil((g*2**(-tol)-c*offset)/tick-eps)),Math.floor((g*2**tol-c*offset)/tick+eps)]});
+ const a=ranges(true),b=ranges(false), upper=a.map(x=>x[1]);
+ for(let i=count-2;i>=0;i--)upper[i]=Math.min(upper[i],upper[i+1]-q);
+ let prev=0;const cum=[];
+ for(let i=0;i<count;i++){let lo=Math.max(a[i][0],prev+q);if(lo>upper[i])break;let v=nearest((goals[i]-(i+1)*offset)/tick,lo,upper[i]);cum.push(v-prev);prev=v;}
+ const independent=b.map(([l,h],i)=>l<=h?nearest((goals[i]-offset)/tick,l,h):null);
+ let sum=0;const rows=goals.map((g,i)=>{let naive=Math.max(q,Math.round((g-(goals[i-1]||0)-offset)/tick));sum+=naive*tick+offset;const cs=cum.length===count?cum[i]*tick:null,ce=cs===null?null:cum.slice(0,i+1).reduce((s,v)=>s+v*tick+offset,0),is=independent[i]===null?null:independent[i]*tick,ie=is===null?null:is+offset;return {goal:g,naive:naive*tick,naiveTotal:sum,cumSet:cs,cumEff:ce,indSet:is,indEff:ie};});
+ return {rows,cumOK:cum.length===count,indOK:independent.every(x=>x!==null),minActual:q*tick,naiveError:Math.max(...rows.map(r=>Math.abs(Math.log2(r.naiveTotal/r.goal))))};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id),keys=['base','step','count','tick','min','offset','tol'];let current=null;
+const fmt=v=>v===null?'—':Number(v.toFixed(4)).toString();
+function invalidate(){current=null;$('result').hidden=true;$('error').textContent='';}
+function run(){invalidate();try{if(!$('form').checkValidity())throw Error('入力範囲を確認してください。');let p=Object.fromEntries(keys.map(k=>[k,$(k).valueAsNumber]));let r=solve(p);current={p,r};$('cards').replaceChildren();for(let [name,val,ok] of [['累積方式',r.cumOK?'成立':'不成立',r.cumOK],['独立方式',r.indOK?'成立':'不成立',r.indOK],['増分丸め最大誤差',fmt(r.naiveError)+' stop',r.naiveError<=p.tol]]){let d=document.createElement('div');d.className='metric';d.textContent=name;let s=document.createElement('strong');s.textContent=val;s.className=ok?'ok':'bad';d.append(s);$('cards').append(d);}$('strip').replaceChildren();$('rows').replaceChildren();r.rows.forEach((v,i)=>{let span=document.createElement('span');span.style.background=`hsl(150 9% ${45-i*25/(p.count-1)}%)`;span.textContent=i+1;$('strip').append(span);let tr=document.createElement('tr');for(let x of [i+1,...Object.values(v)]){let td=document.createElement('td');td.textContent=fmt(x);tr.append(td);}$('rows').append(tr);});$('advice').textContent=(r.cumOK?'累積方式で全区画が許容内です。':r.indOK?'累積方式では全区画を許容内にできません。独立方式なら可能です。':'両方式とも全区画を許容内にできません。刻み・最短設定・目標時間・許容誤差を再検討してください。')+' 使用可能な最短設定：'+fmt(r.minActual)+'秒（設定値）。';$('result').hidden=false;}catch(e){$('error').textContent=e.message;}}
+$('form').addEventListener('submit',e=>{e.preventDefault();run()});$('form').addEventListener('input',invalidate);$('reset').onclick=()=>{HTMLFormElement.prototype.reset.call($('form'));run()};$('print').onclick=()=>window.print();$('csv').onclick=()=>{if(!current)return;let {p,r}=current;let lines=[keys.join(','),keys.map(k=>p[k]).join(','),'zone,goal_s,naive_set_s,naive_total_s,cumulative_set_s,cumulative_effective_s,individual_set_s,individual_effective_s',...r.rows.map((x,i)=>[i+1,...Object.values(x).map(v=>v===null?'':v)].join(','))];let u=URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='stripstep.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};run();
+</script></html>
