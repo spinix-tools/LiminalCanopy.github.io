@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZipPriority | ZIP重ね順設計</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f0;color:#203b36;font:15px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 60px}header{border-bottom:1px solid #b9c9bd;padding-bottom:18px;margin-bottom:18px}h1{font-size:clamp(30px,5vw,48px);margin:0;letter-spacing:-.04em}h2{font-size:19px;margin:0 0 12px}small,.muted{color:#536d63}section{background:white;border:1px solid #d7e0d7;border-radius:15px;padding:18px;margin:16px 0}button,select,input{font:inherit;max-width:100%}button,select{border:1px solid #b6c7bb;border-radius:8px;padding:8px 12px;background:white;color:#203b36}button{cursor:pointer}button.primary{background:#235e50;color:white;border-color:#235e50}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #dbac54}label{display:block;margin:10px 0} .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.order{display:flex;gap:8px;flex-wrap:wrap}.tile{flex:1 1 160px;min-width:0;border:1px solid #cbd9cf;border-radius:10px;padding:12px;overflow-wrap:anywhere}.tile strong{display:block;font-size:18px}.tile .bar{margin-top:8px}.result{padding:14px;background:#e6efe6;border-radius:10px;overflow-wrap:anywhere}.bad{background:#fae8d8;color:#783f22}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.stats div{background:#f0f4ef;padding:12px;border-radius:8px}.stats b{display:block;font-size:27px}.conflict{padding:12px 0;border-top:1px solid #d9e2d9;overflow-wrap:anywhere}.conflict select{width:100%;max-width:300px}.chain{margin:4px 0;color:#536d63}.warn{color:#8e4228}#issues{overflow-wrap:anywhere;white-space:pre-wrap}footer{color:#536d63;font-size:13px}@media(max-width:440px){main{padding:15px 10px}section{padding:13px}.stats div{padding:8px}.stats b{font-size:22px}}
+</style><main><header><small>LOCAL DELIVERY LAB / 01</small><h1>ZipPriority</h1><b>ZIP重ね順設計</b><p>複数の素材ZIPを同じ場所に展開するとき、どのファイルを残すか決め、希望を満たす展開順を探します。ファイルは展開・変更・送信しません。</p></header>
+<section><h2>01 — 素材パッケージ</h2><label>ZIPを2〜6個選択（各32 MiB、各2,000項目まで）<input id="files" type="file" accept=".zip" multiple></label><div class="bar"><button id="sample">サンプルに戻す</button><label>パス比較 <select id="mode"><option value="exact">完全一致</option><option value="fold">NFC＋小文字（保守的目安）</option></select></label></div><p id="status" role="status"></p><div id="packages" class="order"></div></section>
+<section><h2>02 — 上書き希望</h2><p class="muted">矢印は先に展開 → 後に展開。最後の提供元が残ると仮定します。希望なしは自由。ファイルとフォルダの衝突は別に報告します。</p><div id="issues" role="alert"></div><div id="conflicts"></div></section>
+<section><h2>03 — 順序の検証</h2><div id="stats" class="stats"></div><div id="result" class="result" role="status"></div><div class="bar" style="margin-top:12px"><button id="apply" class="primary">提案順を適用</button><button id="save">監査JSONを保存</button></div></section><footer>対象：単一ディスクの通常ZIP、ASCIIまたはUTF-8フラグ付きファイル名。ZIP64、暗号化、特殊ファイル、旧来の日本語文字コードは対象外。中央ディレクトリの宣言情報のみ検査し、CRC・内容の真偽・実際の解凍ソフトの挙動・既存展開先を保証しません。</footer></main>
+<script id="core">
+const MAX=2000;
+function parseZip(buffer){
+ const v=new DataView(buffer), b=new Uint8Array(buffer), n=b.length;
+ const u=i=>v.getUint16(i,true), w=i=>v.getUint32(i,true), fail=s=>{throw Error(s)};
+ if(n<22||n>32*1024*1024)fail('ZIPサイズ範囲外');
+ let e=-1;for(let i=n-22;i>=Math.max(0,n-65557);i--){if(w(i)===0x06054b50&&i+22+u(i+20)===n){e=i;break}}
+ if(e<0)fail('ZIP終端がありません');
+ const count=u(e+10), size=w(e+12), start=w(e+16);
+ if(u(e+4)||u(e+6)||u(e+8)!==count||count>MAX||size===0xffffffff||start===0xffffffff||start+size!==e)fail('未対応のZIP構造');
+ let p=start, out=[];
+ for(let i=0;i<count;i++){
+  if(p+46>e||w(p)!==0x02014b50)fail('中央ディレクトリ不正');
+  const flags=u(p+8), len=u(p+28), extra=u(p+30), comment=u(p+32), end=p+46+len+extra+comment, attrs=w(p+38), type=(attrs>>>16)&0xf000;
+  if(!len||len>4096||end>e||u(p+34)||flags&65||w(p+20)===0xffffffff||w(p+24)===0xffffffff||w(p+42)===0xffffffff)fail('未対応の項目');
+  if((v.getUint8(p+5)===3&&type!==0&&type!==0x8000&&type!==0x4000)||(attrs&8))fail('特殊ファイルは対象外');
+  const raw=b.subarray(p+46,p+46+len);if(!(flags&2048)&&raw.some(x=>x>127))fail('UTF-8フラグのない非ASCII名');
+  const path=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw), dir=path.endsWith('/');
+  if(((attrs&16)||type===0x4000)&&!dir)fail('フォルダ表記が不正');
+  out.push({path,dir,crc:w(p+16),size:w(p+24)});p=end;
+ }
+ if(p!==e)fail('中央ディレクトリ長が不一致');return out;
+}
+function pathKey(path,dir,mode){
+ const s=dir?path.slice(0,-1):path, parts=s.split('/');
+ if(s.length>4096||parts.length>64||parts.some(x=>!x||x==='.'||x==='..'||/[\\:\u0000-\u001f\u007f]/u.test(x)))throw Error('対象外のパス: '+path);
+ if(mode==='fold'&&parts.some(x=>/[<>"|?*]/.test(x)||/[ .]$/.test(x)||/^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(x)))throw Error('移植性に問題のあるパス: '+path);
+ return mode==='fold'?s.normalize('NFC').toLowerCase():s;
+}
+function inspect(packs,mode){
+ const files=new Map(), dirs=new Set(), issues=new Set();
+ for(const pack of packs){const seen=new Set();for(const e of pack.entries){let k;try{k=pathKey(e.path,e.dir,mode)}catch(err){issues.add(pack.id+': '+err.message);continue}
+  if(seen.has(k))issues.add(pack.id+': 書庫内重複 '+k);seen.add(k);
+  const parts=k.split('/');for(let i=1;i<parts.length;i++)dirs.add(parts.slice(0,i).join('/'));
+  if(e.dir){dirs.add(k);continue}if(!files.has(k))files.set(k,[]);files.get(k).push({id:pack.id,...e});
+ }}
+ for(const k of dirs)if(files.has(k))issues.add('ファイル／フォルダ衝突: '+k);
+ return {issues:[...issues],groups:[...files].filter(([,a])=>a.length>1).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0).map(([key,entries])=>({key,entries}))};
+}
+function winner(group,order){return group.entries.reduce((a,b)=>order.indexOf(a.id)>order.indexOf(b.id)?a:b).id}
+function solve(groups,order,wishes){
+ const wanted=groups.filter(g=>wishes[g.key]&&g.entries.some(e=>e.id===wishes[g.key]));let best=null;
+ function evaluate(o){const missed=wanted.filter(g=>winner(g,o)!==wishes[g.key]).map(g=>g.key);let moves=0;for(let i=0;i<o.length;i++)for(let j=i+1;j<o.length;j++)if(order.indexOf(o[i])>order.indexOf(o[j]))moves++;return {order:o,missed,moves}}
+ function perm(prefix,left){if(!left.length){const x=evaluate(prefix);if(!best||x.missed.length<best.missed.length||x.missed.length===best.missed.length&&x.moves<best.moves)best=x;return}for(const id of left)perm([...prefix,id],left.filter(x=>x!==id))}
+ perm([],order);return {current:evaluate(order),best,wanted:wanted.length};
+}
+if(typeof module!=='undefined')module.exports={parseZip,pathKey,inspect,winner,solve};
+</script><script>
+const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e};let packs=[],order=[],wishes=Object.create(null),report=null,busy=false,version=0;
+const names=id=>packs.find(p=>p.id===id)?.name||id;
+function sample(){const e=(path,crc)=>({path,crc,size:20,dir:false});packs=[{id:'A',name:'A / 基本素材',entries:[e('ui/logo.png',1),e('ui/theme.css',2)]},{id:'B',name:'B / 色変更',entries:[e('ui/logo.png',3),e('ui/labels.txt',4)]},{id:'C',name:'C / 翻訳',entries:[e('ui/theme.css',5),e('ui/labels.txt',6)]}];order=['A','B','C'];wishes=Object.assign(Object.create(null),{'ui/logo.png':'B','ui/theme.css':'A','ui/labels.txt':'B'});$('mode').value='exact';$('status').textContent='架空の3パッケージ。希望を変えると循環矛盾も試せます。';render()}
+function render(){const mode=$('mode').value, audit=inspect(packs,mode), r=solve(audit.groups,order,wishes);report={mode,packages:packs.map(p=>({id:p.id,name:p.name,count:p.entries.length})),order,wishes,issues:audit.issues,groups:audit.groups.map(g=>({...g,currentWinner:winner(g,order),proposedWinner:winner(g,r.best.order)})),...r};const pn=$('packages');pn.replaceChildren();order.forEach((id,i)=>{const p=packs.find(x=>x.id===id),t=el('div','','tile'),bar=el('div','','bar');t.append(el('small','STEP '+(i+1)),el('strong',p.name),el('span',p.entries.length+' 項目'));for(const d of [-1,1]){const b=el('button',d<0?'↑':'↓');b.disabled=busy||i+d<0||i+d>=order.length;b.setAttribute('aria-label',p.name+(d<0?'を前へ':'を後へ'));b.onclick=()=>{[order[i],order[i+d]]=[order[i+d],order[i]];render()};bar.append(b)}t.append(bar);pn.append(t)});
+ $('issues').textContent=audit.issues.length?'構造上の問題（順序では解決しません）\n'+audit.issues.slice(0,100).join('\n')+(audit.issues.length>100?'\nほか '+(audit.issues.length-100)+' 件':''):'';
+ const box=$('conflicts');box.replaceChildren();for(const g of audit.groups){const div=el('div','','conflict'), ids=[...new Set(g.entries.map(e=>e.id))],sel=el('select','');sel.setAttribute('aria-label',g.key+' の希望提供元');sel.append(new Option('希望なし',''));for(const id of ids)sel.append(new Option(names(id),id));sel.value=wishes[g.key]||'';sel.disabled=busy;sel.onchange=()=>{if(sel.value)wishes[g.key]=sel.value;else delete wishes[g.key];render()};div.append(el('b',g.key),el('p',order.filter(id=>ids.includes(id)).map(names).join(' → '),'chain'),el('p','現在残る: '+names(winner(g,order))+(wishes[g.key]&&winner(g,order)!==wishes[g.key]?' / 希望と異なる':''),'chain'),sel);box.append(div)}if(!audit.groups.length)box.append(el('p','重複ファイルなし'));
+ const stats=$('stats');stats.replaceChildren();for(const [label,num] of [['重複パス',audit.groups.length],['現在の未達',r.current.missed.length],['最少未達',r.best.missed.length]]){const d=el('div','');d.append(el('small',label),el('b',String(num)));stats.append(d)}const blocked=audit.issues.length>0||packs.length<2;const out=$('result');out.className='result'+(blocked||r.best.missed.length?' bad':'');out.replaceChildren(el('b',blocked?'判定保留：構造・入力を確認':r.best.missed.length?'全希望を満たす順序はありません':'全希望を満たす順序あり'),el('p','候補順: '+r.best.order.map(names).join(' → ')),el('p','現在順からの逆転ペア数 '+r.best.moves+' / 希望 '+r.wanted+' 件'));if(r.best.missed.length)out.append(el('p','候補順でも未達: '+r.best.missed.join('、')));$('apply').disabled=busy||blocked||r.best.missed.length>0;$('save').disabled=busy||packs.length<2;
+}
+$('mode').onchange=()=>{wishes=Object.create(null);render()};$('sample').onclick=()=>{version++;busy=false;$('files').value='';sample()};$('apply').onclick=()=>{order=[...report.best.order];render()};$('save').onclick=()=>{const a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));a.href=u;a.download='zippriority-audit.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+$('files').onchange=async()=>{const f=[...$('files').files],token=++version;busy=true;packs=[];order=[];wishes=Object.create(null);$('status').textContent='読み込み中…';render();try{if(f.length<2||f.length>6)throw Error('2〜6個を選択してください');const loaded=[];for(let i=0;i<f.length;i++){if(f[i].size>32*1024*1024)throw Error('32 MiBを超えています');loaded.push({id:String.fromCharCode(65+i),name:f[i].name,entries:parseZip(await f[i].arrayBuffer())});if(token!==version)return}packs=loaded;order=packs.map(p=>p.id);$('status').textContent='中央ディレクトリを読み込みました。'}catch(e){if(token!==version)return;$('status').textContent='読み込み失敗: '+e.message}finally{if(token===version){busy=false;render()}}};sample();
+</script></html>
