@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ButtonLane | ボタン位置設計</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f0e8;color:#263c38;font:16px/1.55 system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:24px 16px}header{border-bottom:1px solid #a9b6ae;padding-bottom:18px;margin-bottom:20px}small{color:#526a61;letter-spacing:.12em}h1{font-size:clamp(28px,5vw,46px);margin:4px 0}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}article{background:#fffdf8;border:1px solid #d3d9ce;border-radius:16px;padding:20px;min-width:0}.layout{display:grid;grid-template-columns:1fr 1.2fr;gap:16px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{display:block;font-size:13px;font-weight:650;margin:8px 0}input,textarea,button{font:inherit}input,textarea{width:100%;padding:9px;border:1px solid #9aaca2;border-radius:7px;background:white;color:#263c38}textarea{min-height:70px;resize:vertical}button{border:0;border-radius:8px;padding:10px 14px;background:#285e50;color:white;cursor:pointer;margin:4px 3px 4px 0}button.secondary{background:#e4e9df;color:#284b40}button:disabled{opacity:.45;cursor:default}#status{font-weight:bold;font-size:21px}#status.bad{color:#a33d29}svg{width:100%;height:auto;display:block;background:#f3eee2;border-radius:8px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:right;border-bottom:1px solid #d9dfd5;padding:6px}td:first-child,th:first-child{text-align:left}.note{font-size:13px;color:#53645a}#summary{font-variant-numeric:tabular-nums}.legend{font-size:13px} @media(max-width:700px){.layout{grid-template-columns:1fr}article{padding:15px}} @media print{header, #controls,button,.note{display:none}.layout{display:block}article{border:0}}
+</style>
+<main><header><small>BUTTONLANE / SEWING WORKBENCH</small><h1>ボタン位置設計</h1><p>固定したい位置を守り、縫い目などの禁止帯を避けて、間隔のばらつきを最小化。</p></header><div class="layout"><article id="controls"><h2>01 / 設計条件</h2><div class="fields"><label>前立ての全長 mm<input id="length" type="number" value="480"></label><label>ボタン数<input id="count" type="number" value="6"></label><label>最初の中心 mm<input id="first" type="number" value="30"></label><label>最後の中心 mm<input id="last" type="number" value="430"></label><label>最小間隔 mm<input id="min" type="number" value="55"></label><label>最大間隔 mm<input id="max" type="number" value="105"></label><label>縦方向の占有幅 mm<input id="width" type="number" value="16"></label></div><label>追加の固定中心（整数 mm、空白区切り）<input id="anchors" value="185"></label><label>禁止帯（各行に 開始,終了 mm）<textarea id="bands">100,125
+265,285</textarea></label><p class="note">上端を0とする直線座標。占有幅は穴・縫製余裕を含めて指定し、禁止帯との接触も除外します。</p><button id="run">計算する</button><button class="secondary" id="sample">サンプルに戻す</button></article><article><h2>02 / 配置結果</h2><div id="status" role="status"></div><p id="summary"></p><svg id="plot" viewBox="0 0 540 150" role="img" aria-label="ボタン位置と禁止帯"></svg><p class="legend">緑：採用位置　茶：禁止帯　灰：等間隔の参考位置　◇：固定中心</p><div id="rows"></div><button id="save" disabled>JSON保存</button><button id="print" class="secondary" disabled>印刷</button><p class="note">1mm刻みの数理計画です。布の伸び、厚み、引張力、横方向の穴位置や縫製の可否は判定しません。</p></article></div></main>
+<script id="core">
+'use strict';
+function solve(p){
+ const {length:L,count:n,first:a,last:b,min:g,max:h,width:w,anchors,bands}=p;
+ if(![L,n,a,b,g,h,w].every(Number.isInteger)||L<1||L>1000||n<2||n>30||a<0||b>L||a>=b||g<1||h<g||h>L||w<1||w>L||g<w)throw Error('整数の範囲、端点、間隔（占有幅以上）を確認してください。');
+ if(!Array.isArray(anchors)||anchors.length>30||anchors.some(x=>!Number.isInteger(x)||x<a||x>b)||!Array.isArray(bands)||bands.length>100||bands.some(t=>!Array.isArray(t)||t.length!==2||!t.every(Number.isInteger)||t[0]<0||t[1]>L||t[0]>t[1]))throw Error('固定中心・禁止帯の形式または範囲が不正です。');
+ const fixed=[...new Set([a,b,...anchors])].sort((x,y)=>x-y),allowed=x=>2*x>=w&&2*(L-x)>=w&&!bands.some(([s,t])=>2*x+w>=2*s&&2*x-w<=2*t);
+ const ideal=(b-a)/(n-1),baseline=Array.from({length:n},(_,i)=>Math.round(a+i*ideal));
+ const common={fixed,ideal,baseline,baselineBlocked:baseline.filter(x=>!allowed(x)),baselineMissing:fixed.filter(x=>!baseline.includes(x))};
+ if(fixed.some(x=>!allowed(x)))return {...common,ok:false,reason:'固定中心が禁止帯または端の占有幅に抵触します。'};
+ const fail=()=>({...common,ok:false,reason:'指定した個数・間隔・固定中心をすべて満たす配置がありません。'});
+ if(fixed.length>n||ideal<g||ideal>h)return fail();
+ const valid=Array.from({length:b+1},(_,x)=>x>=a&&allowed(x));
+ const next=Array.from({length:b+1},(_,x)=>fixed.find(y=>y>x)??b);
+ let prev=new Float64Array(b+1).fill(Infinity);prev[a]=0;
+ const parents=[];
+ for(let k=1;k<n;k++){
+  const cur=new Float64Array(b+1).fill(Infinity),par=new Int32Array(b+1).fill(-1);
+  for(let x=a;x<b;x++)if(Number.isFinite(prev[x]))for(let y=x+g;y<=Math.min(b,x+h,next[x]);y++){
+   if(!valid[y]||(k===n-1?y!==b:y===b)||y+(n-1-k)*g>b||y+(n-1-k)*h<b)continue;
+   const z=prev[x]+((y-x)*(n-1)-(b-a))**2;
+   if(z<cur[y]){cur[y]=z;par[y]=x;}
+  }
+  parents.push(par);prev=cur;
+ }
+ if(!Number.isFinite(prev[b]))return fail();
+ const positions=[b];for(let k=n-2;k>=0;k--)positions.unshift(parents[k][positions[0]]);
+ return {...common,ok:true,positions,gaps:positions.slice(1).map((x,i)=>x-positions[i]),cost:prev[b],rms:Math.sqrt(prev[b]/(n-1))/(n-1)};
+}
+if(typeof module!=='undefined')module.exports={solve};
+</script><script>
+const $=id=>document.getElementById(id),keys=['length','count','first','last','min','max','width'],defaults=['480','6','30','430','55','105','16'];let result=null;
+function read(){const p=Object.fromEntries(keys.map(k=>[k,$(k).value.trim()===''?NaN:Number($(k).value)]));p.anchors=$('anchors').value.trim()?$('anchors').value.trim().split(/\s+/).map(Number):[];p.bands=$('bands').value.trim()?$('bands').value.trim().split(/\n/).filter(s=>s.trim()).map(s=>s.split(',').map(t=>t.trim()===''?NaN:Number(t))):[];return p;}
+function invalidate(){result=null;$('save').disabled=$('print').disabled=true;$('status').className='';$('status').textContent='条件を変更しました。再計算してください。';$('summary').textContent='';$('rows').replaceChildren();$('plot').replaceChildren();}
+function draw(p,r){const svg=$('plot'),ns='http://www.w3.org/2000/svg',X=x=>20+500*x/p.length;svg.replaceChildren();function el(tag,attr,text){const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attr))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;svg.append(e);}el('rect',{x:20,y:42,width:500,height:62,rx:5,fill:'#e4d9c2'});for(const [s,t] of p.bands)el('rect',{x:X(s),y:42,width:Math.max(1,X(t)-X(s)),height:62,fill:'#c78e67',opacity:.75});for(const x of r.baseline)el('circle',{cx:X(x),cy:32,r:4,fill:'#919b94'});for(const x of r.fixed)el('text',{x:X(x),y:119,'text-anchor':'middle',fill:'#405c52','font-size':13},'◇');if(r.ok)for(const x of r.positions){el('rect',{x:X(x-p.width/2),y:66,width:500*p.width/p.length,height:14,rx:3,fill:'#285e50'});el('circle',{cx:X(x),cy:73,r:4,fill:'#fffdf8'});}for(const x of [0,p.length])el('text',{x:X(x),y:140,'text-anchor':x===0?'start':'end','font-size':12,fill:'#526a61'},x+' mm');}
+function run(){invalidate();try{const p=read(),r=solve(p);$('status').className=r.ok?'':'bad';$('status').textContent=r.ok?'成立：全条件を満たす':r.reason;$('summary').textContent='等間隔参考：'+r.ideal.toFixed(2)+' mm / 禁止・端抵触 '+r.baselineBlocked.length+'箇所 / 固定中心未達 '+r.baselineMissing.length+'箇所'+(r.ok?' / 間隔のRMS偏差 '+r.rms.toFixed(2)+' mm':'');draw(p,r);if(r.ok){const table=document.createElement('table');table.innerHTML='<thead><tr><th>番号</th><th>中心 mm</th><th>前からの間隔 mm</th><th>固定</th></tr></thead>';const body=document.createElement('tbody');r.positions.forEach((x,i)=>{const tr=body.insertRow();for(const v of [i+1,x,i?r.gaps[i-1]:'—',r.fixed.includes(x)?'◇':'—'])tr.insertCell().textContent=v;});table.append(body);$('rows').append(table);}result={input:p,...r};$('save').disabled=$('print').disabled=false;}catch(e){$('status').className='bad';$('status').textContent=e.message;}}
+$('controls').addEventListener('input',invalidate);$('run').onclick=run;$('sample').onclick=()=>{keys.forEach((k,i)=>$(k).value=defaults[i]);$('anchors').value='185';$('bands').value='100,125\n265,285';run();};$('save').onclick=()=>{if(!result)return;const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='buttonlane-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};$('print').onclick=()=>window.print();run();
+</script></html>
