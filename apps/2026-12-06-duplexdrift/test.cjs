@@ -1,0 +1,8 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(__dirname+'/index.html','utf8');const c={};vm.createContext(c);vm.runInContext(html.match(/<script id="core">([\s\S]*?)<\/script>/)[1],c);
+const {points,apply,diagnose,mirror}=c;const near=(x,y)=>assert.ok(Math.abs(x-y)<1e-8,`${x} != ${y}`);
+let w=210,h=297,p=points(w,h);let r=diagnose(w,h,'x',p.map(()=>[2,-1]),.1);assert.equal(r.best,'平行移動');near(r.correction[4],2);near(r.correction[5],1);r=diagnose(w,h,'y',p.map(()=>[2,-1]),.1);near(r.correction[4],-2);near(r.correction[5],-1);
+let offsets=p.map(()=>[2,-1]);offsets[4]=[4,0];assert.equal(diagnose(w,h,'x',offsets,.1).best,null);assert.throws(()=>diagnose(w,h,'x',[[1,2]],.1));assert.throws(()=>diagnose(w,h,'x',p.map(()=>[NaN,0]),.1));assert.throws(()=>diagnose(w,h,'x',p.map(()=>[0,0]),0));
+let seed=123456;function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32}
+for(let i=0;i<500;i++){let w=i%2?210:215.9,h=i%2?297:279.4,flip=i%2?'x':'y';let a=.006+rnd()*.01,b=(rnd()-.5)*.02,c0=(rnd()-.5)*.02,d=(rnd()-.5)*.02,tx=(rnd()-.5)*4,ty=(rnd()-.5)*4;let m=[1+a,b,c0,1+d,tx-a*w/2-c0*h/2,ty-b*w/2-d*h/2];let p=points(w,h),offset=p.map(([x,y])=>[(m[0]-1)*x+m[2]*y+m[4],m[1]*x+(m[3]-1)*y+m[5]]);let r=diagnose(w,h,flip,offset,.05);assert.equal(r.best,'アフィン');let F=mirror(w,h,flip);for(let q of p){let corrected=apply(F,apply(r.correction,apply(F,q)));let observed=[m[0]*corrected[0]+m[2]*corrected[1]+m[4],m[1]*corrected[0]+m[3]*corrected[1]+m[5]];near(observed[0],q[0]);near(observed[1],q[1]);}let bad=offset.map(x=>x.slice());bad[4][0]+=1;assert.equal(diagnose(w,h,flip,bad,.05).best,null)}
+console.log('PASS: 6 fixed checks; 500 affine inverse and 500 independent holdout rejection cases');
