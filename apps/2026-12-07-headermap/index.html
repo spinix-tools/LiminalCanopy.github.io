@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>HeaderMap | 表見出し監査</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f0;color:#233a36;font:16px/1.65 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px}h1{font-size:clamp(27px,5vw,42px);margin:0}h2{font-size:19px;margin:0 0 10px}small{color:#516862}.panel{background:white;border:1px solid #cbd9d4;border-radius:14px;padding:18px;margin:16px 0}textarea{width:100%;min-height:210px;font:13px/1.55 monospace;border:1px solid #91aaa1;border-radius:7px;padding:12px;resize:vertical}button{font:inherit;cursor:pointer;border:1px solid #779b8c;background:white;color:#234e40;border-radius:7px;padding:7px 12px;margin:3px}button.primary{background:#205e4e;color:white}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #ab6829;outline-offset:2px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;min-width:350px}th,td{border:1px solid #b9c9c2;padding:5px;vertical-align:middle}th{background:#e4ede8}td button,th button{width:100%;margin:0;white-space:normal;overflow-wrap:anywhere;text-align:left}button.linked{background:#cae7d7}button.missing{background:#fff0c8}button.extra{background:#f9d6cd}button.selected{outline:3px solid #205e4e;outline-offset:-3px}.bad{color:#8e3022}.ok{color:#205e4e}.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}.layout .panel{margin:0}.checks{max-height:260px;overflow:auto}.checks label{display:block;overflow-wrap:anywhere}.metric{font-size:23px;font-weight:700}pre{white-space:pre-wrap;overflow-wrap:anywhere}#detail{overflow-wrap:anywhere}@media(max-width:650px){.layout{grid-template-columns:1fr}.panel{padding:12px}}
+</style>
+<main><small>HEADERMAP / ACCESSIBILITY WORKBENCH</small><h1>表見出しの関連監査</h1><p>HTMLの明示的な headers / id と、担当者が意図した見出しの集合を比較。入力は端末内で処理します。WCAG適合判定ではありません。</p>
+<section class="panel"><h2>01 / HTML断片</h2><label for="source">検査対象（table は1個、最大100行×100列）</label><textarea id="source" spellcheck="false"></textarea><div><button class="primary" id="scan">解析</button><button id="sample">サンプルに戻す</button><button id="save" disabled>監査JSON保存</button></div><p id="status" role="status"></p></section>
+<section class="panel"><h2>02 / セル配置</h2><p id="summary"></p><small>データセルを選択すると、実際の参照（緑）、不足（黄）、余分（赤）を表示します。未確認の下書きは現在の有効参照から始まります。</small><div id="grid" class="scroll"></div></section>
+<div class="layout"><section class="panel"><h2>03 / 選択セル</h2><div id="detail">解析してください。</div></section><section class="panel"><h2>04 / 意図した見出し</h2><div id="checks" class="checks"></div><button id="confirm" disabled>この集合を確認済みにする</button><button id="clear" disabled>未確認に戻す</button><p id="compare" role="status"></p><pre id="suggest"></pre></section></div>
+<section class="panel"><h2>05 / 参照エラー一覧</h2><div id="issues"></div><small>明示参照なし・scope・暗黙関連付けは未評価。文書全体のID一意性や読み上げは別途確認してください。</small></section></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), sample=`<table>
+ <thead><tr><th rowspan="2" id="region">地域</th><th colspan="2" id="year">2026年</th></tr>
+ <tr><th id="q1">上期</th><th id="q2">下期</th></tr></thead>
+ <tbody><tr><th id="east">東日本</th><td headers="east year q1">120</td><td headers="east q2">140</td></tr>
+ <tr><th id="west">西日本</th><td headers="west year missing">98</td><td headers="west year q2">110</td></tr></tbody>
+</table>`;
+function parse(src){
+ if(src.length>100000)throw Error('入力は100,000文字以下にしてください');
+ const t=document.createElement('template');t.innerHTML=src;const f=t.content, tables=f.querySelectorAll('table');if(tables.length!==1)throw Error('入れ子を含め table は1個だけ指定してください');
+ const table=tables[0], rows=[...table.rows], cells=[], grid=[], ids=new Map();if(!rows.length||rows.length>100)throw Error('1〜100行が必要です');
+ for(const e of f.querySelectorAll('[id]')){const id=e.id;if(!ids.has(id))ids.set(id,[]);ids.get(id).push(e)}
+ for(let r=0;r<rows.length;r++){let c=0;grid[r]??=[];for(const e of rows[r].cells){while(grid[r][c]!==undefined)c++;const w=e.colSpan,h=e.rowSpan||rows.slice(r).filter(x=>x.parentNode===rows[r].parentNode).length;
+ if(c+w>100||r+h>rows.length||rows[r+h-1].parentNode!==rows[r].parentNode)throw Error('列数上限または行グループを越える結合です');
+ const a={key:cells.length,r,c,w,h,tag:e.localName,id:e.id,text:e.textContent.trim().slice(0,160),raw:e.getAttribute('headers'),refs:[],errors:[]};cells.push(a);
+ for(let y=r;y<r+h;y++){grid[y]??=[];for(let x=c;x<c+w;x++){if(grid[y][x]!==undefined)throw Error('セル結合が重複しています');grid[y][x]=a.key}}c+=w;}}
+ const byId=new Map(cells.filter(a=>a.id).map(a=>[a.id,a]));
+ for(const a of cells){if(a.id&&ids.get(a.id).length>1)a.errors.push('重複ID: '+a.id);if(a.id&&/[\t\n\f\r ]/.test(a.id))a.errors.push('IDに空白: '+a.id);if(a.raw===null)continue;
+ const tokens=a.raw.split(/[\t\n\f\r ]+/).filter(Boolean),seen=new Set();if(!tokens.length)a.errors.push('空の headers');
+ for(const id of tokens){if(seen.has(id)){a.errors.push('重複参照: '+id);continue}seen.add(id);const found=ids.get(id)||[],b=byId.get(id);if(found.length!==1)a.errors.push((found.length?'曖昧ID: ':'不存在ID: ')+id);else if(!b||b.tag!=='th')a.errors.push('同じ表の th ではない: '+id);else if(b.key===a.key)a.errors.push('自己参照: '+id);else a.refs.push(b.key);}}
+ return {cells,grid,duplicateIds:[...ids].filter(([,v])=>v.length>1).map(([k])=>k)};
+}
+function diff(a,expected){return {missing:expected.filter(k=>!a.refs.includes(k)),extra:a.refs.filter(k=>!expected.includes(k))}}
+let model=null,selected=null,verified=new Map(),draft=[];
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function title(a){return `R${a.r+1}C${a.c+1} ${a.text||'（空）'}`+(a.id?' #'+a.id:'')}
+function choose(k){selected=k;draft=[...(verified.get(k)||model.cells[k].refs)];render();}
+function render(){const {cells,grid,duplicateIds}=model, data=cells.filter(a=>a.tag==='td'),a=cells[selected],d=a?diff(a,draft):{missing:[],extra:[]};
+ const mismatch=data.filter(x=>verified.has(x.key)&&(x.raw===null||x.errors.length||diff(x,verified.get(x.key)).missing.length||diff(x,verified.get(x.key)).extra.length)).length;
+ $('summary').textContent=`${data.length} データセル / ${verified.size} 確認済み / ${mismatch} 確認済み要対応 / ${data.filter(x=>x.raw===null).length} 明示参照なし`;
+ const tbl=el('table'),body=el('tbody'),width=Math.max(...grid.map(row=>row.length));tbl.append(body);
+ for(let r=0;r<grid.length;r++){const tr=el('tr');body.append(tr);for(let c=0;c<width;c++){const x=cells[grid[r][c]];if(!x){tr.append(el('td','—'));continue}if(x.r!==r||x.c!==c)continue;const cell=el(x.tag);cell.rowSpan=x.h;cell.colSpan=x.w;tr.append(cell);const b=el('button',x.text||'（空）');b.title=title(x);b.setAttribute('aria-label',title(x));if(x.key===selected)b.classList.add('selected');if(a?.refs.includes(x.key))b.classList.add('linked');if(d.missing.includes(x.key))b.classList.add('missing');if(d.extra.includes(x.key))b.classList.add('extra');b.dataset.key=x.key;b.setAttribute('aria-pressed',String(x.tag==='td'?x.key===selected:draft.includes(x.key)));if(x.tag==='td')b.onclick=()=>{choose(x.key);$('grid').querySelector('[data-key="'+x.key+'"]')?.focus()};else b.onclick=()=>{if(a){draft=draft.includes(x.key)?draft.filter(k=>k!==x.key):[...draft,x.key];render();$('grid').querySelector('[data-key="'+x.key+'"]')?.focus()}};cell.append(b)}}
+ $('grid').replaceChildren(tbl);$('issues').replaceChildren();for(const id of duplicateIds)$('issues').append(el('div','断片内重複ID: '+id,'bad'));for(const x of cells.filter(x=>x.errors.length))$('issues').append(el('div',title(x)+' — '+x.errors.join(' / '),'bad'));if(!duplicateIds.length&&!cells.some(x=>x.errors.length))$('issues').textContent='検出された明示参照エラーなし';
+ $('checks').replaceChildren();$('confirm').disabled=$('clear').disabled=!a;if(!a){$('detail').textContent='データセルを選択してください';$('compare').textContent=$('suggest').textContent='';return}
+ $('detail').replaceChildren(el('strong',title(a)),el('p','headers: '+(a.raw===null?'（指定なし）':a.raw)),el('p','有効な直接参照: '+(a.refs.map(k=>title(cells[k])).join(' / ')||'なし')),el('p',a.errors.join(' / '),'bad'));
+ for(const x of cells.filter(x=>x.tag==='th')){const l=el('label'),b=el('input');b.type='checkbox';b.checked=draft.includes(x.key);b.onchange=()=>{draft=b.checked?[...draft,x.key]:draft.filter(k=>k!==x.key);render();$('checks').querySelectorAll('input')[cells.filter(z=>z.tag==='th').indexOf(x)]?.focus()};l.append(b,document.createTextNode(' '+title(x)));$('checks').append(l)}
+ const committed=verified.has(a.key)&&JSON.stringify([...verified.get(a.key)].sort())===JSON.stringify([...draft].sort());$('compare').textContent=(committed?'確認済み':'未確認の下書き')+' / 不足: '+(d.missing.map(k=>title(cells[k])).join(' / ')||'なし')+' / 余分: '+(d.extra.map(k=>title(cells[k])).join(' / ')||'なし')+(a.raw===null?' / 明示参照なし（暗黙関連は未評価）':'');
+ const bad=draft.some(k=>!cells[k].id||duplicateIds.includes(cells[k].id)||/[\t\n\f\r ]/.test(cells[k].id));$('suggest').textContent=bad?'候補見出しのIDを一意に設定してください。':draft.length?'明示参照の候補値: '+draft.map(k=>cells[k].id).join(' '):'見出し集合が空です。';
+}
+function invalidate(){model=null;selected=null;verified.clear();draft=[];$('save').disabled=$('confirm').disabled=$('clear').disabled=true;for(const id of ['grid','summary','detail','checks','compare','suggest','issues'])$(id).textContent='';$('status').textContent='未解析';}
+function scan(){invalidate();try{model=parse($('source').value);$('save').disabled=false;selected=model.cells.find(a=>a.tag==='td')?.key??null;draft=[...(model.cells[selected]?.refs||[])];render();$('status').textContent='解析完了。見出し集合は未確認です。'}catch(e){invalidate();$('status').textContent=e.message}}
+$('source').oninput=invalidate;$('scan').onclick=scan;$('sample').onclick=()=>{$('source').value=sample;scan()};$('confirm').onclick=()=>{verified.set(selected,[...draft]);render()};$('clear').onclick=()=>{verified.delete(selected);draft=[...model.cells[selected].refs];render()};$('save').onclick=()=>{if(!model)return;const report={version:1,cells:model.cells,duplicateIds:model.duplicateIds,review:[...verified].map(([key,expected])=>({key,expected,...diff(model.cells[key],expected),explicit:model.cells[key].raw!==null})),note:'Explicit direct headers/id only; not WCAG certification. Unreviewed cells are not approved.'};const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=el('a');a.href=u;a.download='headermap-audit.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+$('sample').click();
+</script></html>
