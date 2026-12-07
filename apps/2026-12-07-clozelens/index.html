@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ClozeLens | 穴埋めカード監査</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#183d42;background:#eef3ef;line-height:1.65}*{box-sizing:border-box}body{margin:0}main{max-width:1060px;margin:auto;padding:24px 16px 48px}header{border-bottom:1px solid #b8cbc4;padding:8px 0 20px}small,.muted{color:#526b69}h1{font-size:clamp(28px,5vw,46px);line-height:1.1;margin:12px 0}h2{font-size:19px;margin:0 0 12px}.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}.panel{background:#fff;border:1px solid #cbd8d0;border-radius:15px;padding:20px;min-width:0}textarea,select,button{font:inherit}textarea{display:block;width:100%;min-height:235px;padding:12px;border:1px solid #8ba9a2;border-radius:8px;color:inherit;background:#fbfcfa;resize:vertical}button,select{border:1px solid #9bb4ac;border-radius:8px;padding:9px 13px;background:white;color:inherit;max-width:100%}button{cursor:pointer}button.primary{background:#215b52;color:white;border-color:#215b52}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #d09a43;outline-offset:2px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}.metric{padding:10px;background:#edf4ef;border-radius:8px;font-size:12px}.metric strong{display:block;font-size:24px}.front{padding:16px;border:1px solid #a6bcb1;border-radius:9px;background:#f4f7f1;white-space:pre-wrap;overflow-wrap:anywhere;font-size:19px;margin:12px 0}.finding{padding:12px;border-left:4px solid #b87834;background:#fff4e4;margin:8px 0;overflow-wrap:anywhere}.clean{padding:12px;background:#e9f4eb;border-radius:8px}.error{color:#963a25;white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;font-weight:600}select{width:100%}code{overflow-wrap:anywhere}footer{margin-top:20px;font-size:13px;color:#526b69}@media(max-width:700px){.layout{grid-template-columns:1fr}.panel{padding:14px}.metric strong{font-size:21px}}
+</style></head><body><main><header><small>STUDY WORKBENCH / 01 · LOCAL ONLY</small><h1>ClozeLens</h1><p>穴埋めカードの答えが、表面に残っていないか。<br>Find visible answer candidates before studying.</p></header>
+<div class="layout"><section class="panel"><h2>01 / ノート入力 · Notes</h2><label for="notes">1行につき1ノート（プレーンテキスト）</label><textarea id="notes" spellcheck="false" aria-describedby="format"></textarea><p id="format" class="muted">形式：<code>{{c1::答え::任意のヒント}}</code>。同じ番号は同時に隠します。最大100行・各30箇所・全体30,000文字。入れ子・複数番号・HTML描画には非対応。</p><div class="actions"><button id="run" class="primary">検査 / Audit</button><button id="sample">サンプル / Reset</button><button id="save" disabled>JSON保存 / Export</button></div><p id="error" class="error" role="alert"></p></section>
+<section class="panel"><h2>02 / 検査結果 · Review</h2><div class="metrics"><div class="metric">カード数 / Cards<strong id="count">—</strong></div><div class="metric">要確認 / Flagged<strong id="flagged">—</strong></div><div class="metric">候補 / Matches<strong id="matches">—</strong></div></div><label for="cards">カードを選択 / Card</label><select id="cards" disabled></select><div id="detail" aria-live="polite"></div><p class="muted">一致は NFKC・小文字化・連続空白の統一後の部分文字列一致です。意図したヒント、短い語、同音異義語などの誤検出があり得ます。無検出は学習品質の保証ではありません。</p></section></div><footer>入力はブラウザ内だけで処理。通信・登録・自動保存なし。個人情報や秘密情報は入力しないでください。</footer></main>
+<script id="core">
+'use strict';
+const norm=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+function parse(line){
+  const parts=[];let pos=0;
+  while(pos<line.length){
+    const a=line.indexOf('{{',pos), b=line.indexOf('}}',pos);
+    if(b>=0&&(a<0||b<a))throw Error('余分な }}');
+    if(a<0){parts.push({text:line.slice(pos)});break;}
+    if(a>pos)parts.push({text:line.slice(pos,a)});
+    const end=line.indexOf('}}',a+2);if(end<0)throw Error('閉じ括弧がありません');
+    const body=line.slice(a+2,end),m=/^c([1-9]\d{0,2})::([^{}]+)$/u.exec(body);
+    if(!m)throw Error('未対応または不正な穴埋め構文');
+    const fields=m[2].split('::');if(fields.length>2||!norm(fields[0]))throw Error('空の答え、または余分な区切り');
+    parts.push({id:Number(m[1]),answer:fields[0],hint:fields[1]||''});pos=end+2;
+  }
+  if(!parts.some(p=>p.id))throw Error('穴埋めがありません');
+  if(parts.filter(p=>p.id).length>30)throw Error('穴埋めは各行30箇所まで');
+  return parts;
+}
+function audit(input){
+  if(input.length>30000)throw Error('入力は30,000文字まで');
+  const lines=input.split(/\r?\n/u);if(lines.length>100)throw Error('100行まで');
+  const cards=[];
+  lines.forEach((line,i)=>{if(!line.trim())return;let parts;try{parts=parse(line)}catch(e){throw Error((i+1)+'行目: '+e.message)}
+    const ids=[...new Set(parts.filter(p=>p.id).map(p=>p.id))].sort((a,b)=>a-b);
+    for(const id of ids){
+      const hidden=parts.filter(p=>p.id===id),regions=[];let run='',front='';
+      const flush=()=>{if(run){regions.push({type:'context',text:run});run=''}};
+      for(const p of parts){if(p.id===id){flush();front+='['+(p.hint||'…')+']';if(p.hint)regions.push({type:'hint',text:p.hint});}else{const t=p.id?p.answer:p.text;run+=t;front+=t;}}flush();
+      const answers=[...new Map(hidden.map(p=>[norm(p.answer),p.answer])).values()];
+      const findings=[];for(const answer of answers)for(const [j,r] of regions.entries())if(norm(r.text).includes(norm(answer)))findings.push({answer,type:r.type,region:j+1,text:r.text});
+      cards.push({line:i+1,id,front,answers,findings});
+    }
+  });if(!cards.length)throw Error('ノートを入力してください');return cards;
+}
+</script><script>
+const $=id=>document.getElementById(id),sample='日本の首都は{{c1::東京}}。東京は関東地方にある。\nThe capital of Australia is {{c1::Canberra}}. {{c2::Canberra}} is inland.\n水の化学式は{{c1::H2O::Ｈ２Ｏ}}。\n地球の衛星は{{c1::月}}。',el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n};let results=null;
+function clear(){results=null;$('save').disabled=true;$('cards').disabled=true;$('cards').replaceChildren();$('detail').replaceChildren();$('error').textContent='';for(const k of ['count','flagged','matches'])$(k).textContent='—'}
+function detail(){if(!results)return;const c=results[Number($('cards').value)],d=$('detail');d.replaceChildren(el('div',c.front,'front'),el('p','隠した答え / Hidden: '+c.answers.join(' / ')));if(!c.findings.length)d.append(el('div','一致候補なし / No literal match','clean'));for(const f of c.findings){const item=el('div','候補: '+f.answer+' · '+(f.type==='hint'?'ヒント / Hint':'文脈 / Context'),'finding');item.append(el('div',f.text));d.append(item)}}
+function run(){clear();try{results=audit($('notes').value);$('count').textContent=results.length;$('flagged').textContent=results.filter(c=>c.findings.length).length;$('matches').textContent=results.reduce((n,c)=>n+c.findings.length,0);results.forEach((c,i)=>{const o=el('option',(c.findings.length?'! ':'')+'L'+c.line+' / c'+c.id+' · '+c.findings.length+' match');o.value=i;$('cards').append(o)});$('cards').disabled=false;$('save').disabled=false;detail()}catch(e){$('error').textContent=e.message}}
+$('notes').addEventListener('input',clear);$('run').onclick=run;$('cards').onchange=detail;$('sample').onclick=()=>{$('notes').value=sample;run()};$('save').onclick=()=>{if(!results)return;const u=URL.createObjectURL(new Blob([JSON.stringify({version:1,cards:results},null,2)],{type:'application/json'}));const a=el('a','');a.href=u;a.download='clozelens-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$('sample').click();
+</script></body></html>
