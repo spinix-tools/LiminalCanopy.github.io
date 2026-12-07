@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GlazePair | 釉薬比較計画</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f1e9;color:#263c36;font:16px/1.55 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px}h1{font-size:2.1rem;margin:0}h2{font-size:1.15rem;margin:0 0 12px}p{margin:8px 0}small{color:#53675e}.eyebrow{letter-spacing:.15em;font-size:.75rem;font-weight:700;color:#597568}.panel{background:#fffdf8;border:1px solid #d9d8ce;border-radius:16px;padding:18px;margin:16px 0}.controls,.stats{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.stats>div{flex:1;min-width:94px;background:#eef0e7;padding:12px;border-radius:10px}.stats strong{display:block;font-size:1.7rem}.layout{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;align-items:start}button,select{font:inherit;color:inherit;border:1px solid #a4b2a4;background:white;border-radius:8px;padding:8px 12px;cursor:pointer}button:hover{border-color:#274d40}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ad7730;outline-offset:2px}button.primary{background:#315e50;color:white;border-color:#315e50}input[type=range]{max-width:100%;width:190px;accent-color:#315e50}.matrix{display:grid;gap:4px;margin:14px 0;align-items:center;text-align:center}.cell{padding:0;min-width:0;width:100%;aspect-ratio:1;max-height:56px;font-size:.85rem;font-weight:700;background:#f2f0e9}.cell[aria-pressed=true]{background:#426d5c;color:white}.cell.plan{background:#f3d5a2;border:2px solid #a26c24;color:#543d20}.legend{font-size:.8rem;color:#53675e}.chip{display:inline-block;background:#f3d5a2;padding:3px 9px;border-radius:6px;margin:3px}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.88rem}td,th{border-bottom:1px solid #e4e1d7;text-align:left;padding:7px 4px}th{color:#53675e}footer{font-size:.8rem;color:#53675e}@media(max-width:680px){.layout{grid-template-columns:1fr}.panel{padding:12px}.cell{font-size:.72rem}main{padding:16px 10px}}@media print{body{background:white}.controls,.no-print,footer{display:none}main{padding:0}.panel{break-inside:avoid}.layout{display:block}}
+</style><main>
+<header><div class="eyebrow">STUDIO / EXPERIMENT PLANNER</div><h1>GlazePair</h1><p>釉薬の重ね順を比較するための、最少テストピース計画</p><small>Glaze layering · reciprocal comparison planner</small></header>
+<section class="panel"><h2>1. 条件設定 / Setup</h2><div class="controls"><label>釉薬数 <select id="count"></select></label><label>追加枚数の上限 <input id="budget" type="range" min="0" max="36" value="5"><output id="budgetValue">5</output></label><button id="sample">サンプル</button><button id="clear">既存をクリア</button></div><p><small>同じ土・施釉回数・焼成条件などで比較できる既存ピースだけを登録してください。A〜Hは任意の釉薬の識別記号です。</small></p></section>
+<div class="layout"><section class="panel"><h2>2. 既存ピース / Existing tiles</h2><p class="legend">行＝下層、列＝上層。対角は単独釉薬。クリックで既存／未実施を切替。</p><div id="matrix" class="matrix"></div><p class="legend">● 既存　＋ 推奨追加　· 未実施</p><div class="controls no-print"><button id="apply" class="primary">推奨追加を実施済みにする</button></div></section>
+<section class="panel"><h2>3. 推奨計画 / Plan</h2><div id="stats" class="stats" aria-live="polite"></div><p id="summary"></p><div id="tiles"></div><p><small>比較成立＝単独A・単独B・A→B・B→Aの4枚が揃うこと。全成立ペア数を最大化し、同数なら追加枚数を最小化します。</small></p><div class="controls no-print"><button id="csv">CSV保存</button><button id="print">印刷</button></div></section></div>
+<section class="panel"><h2>4. 比較根拠 / Pair audit</h2><div class="tablewrap"><table><thead><tr><th>ペア</th><th>現在不足</th><th>追加後不足</th><th>状態</th></tr></thead><tbody id="pairs"></tbody></table></div></section>
+<footer>焼成結果・安全性・食器適性の推定は行いません。既存ピースとの条件一致は利用者が確認してください。入力はメモリ内のみ、外部送信なし。</footer></main>
+<script id="engine">
+'use strict';
+function solve(n,existing,budget){
+ if(!Number.isInteger(n)||n<2||n>8||!Number.isInteger(budget)||budget<0||budget>n*n||!(existing instanceof Set)||[...existing].some(x=>!Number.isInteger(x)||x<0||x>=n*n))throw Error('invalid input');
+ const pairs=[];for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)pairs.push({i,j,req:[i*n+i,j*n+j,i*n+j,j*n+i]});
+ let best=null;
+ for(let mask=0;mask<1<<n;mask++){
+  const add=[];let controls=0;
+  for(let i=0;i<n;i++){const k=i*n+i;if(existing.has(k))controls|=1<<i;else if(mask&(1<<i)){controls|=1<<i;add.push(k)}}
+  if(add.length>budget)continue;
+  const candidates=pairs.filter(p=>(controls&(1<<p.i))&&(controls&(1<<p.j))).map(p=>({...p,missing:p.req.slice(2).filter(k=>!existing.has(k))})).sort((a,b)=>a.missing.length-b.missing.length||a.i-b.i||a.j-b.j);
+  let complete=0;for(const p of candidates){if(add.length+p.missing.length>budget)break;add.push(...p.missing);complete++}
+  if(!best||complete>best.complete||complete===best.complete&&add.length<best.add.length)best={complete,add:[...add].sort((a,b)=>a-b)};
+ }
+ const after=new Set([...existing,...best.add]);
+ return {...best,before:pairs.filter(p=>p.req.every(k=>existing.has(k))).length,total:pairs.length,pairs:pairs.map(p=>({...p,before:p.req.filter(k=>!existing.has(k)),after:p.req.filter(k=>!after.has(k))}))};
+}
+</script><script>
+const $=id=>document.getElementById(id), letter=i=>'ABCDEFGH'[i];let n=6,existing=new Set(),plan;const label=k=>{const i=Math.floor(k/n),j=k%n;return i===j?letter(i):letter(i)+'→'+letter(j)};
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function render(){const b=Number($('budget').value);$('budgetValue').textContent=b+'枚';plan=solve(n,existing,b);const grid=$('matrix');grid.replaceChildren();grid.style.gridTemplateColumns='24px repeat('+n+',minmax(0,1fr))';grid.append(el('span','↓→'));for(let j=0;j<n;j++)grid.append(el('strong',letter(j)));for(let i=0;i<n;i++){grid.append(el('strong',letter(i)));for(let j=0;j<n;j++){const k=i*n+j,has=existing.has(k),rec=plan.add.includes(k),btn=el('button',has?'●':rec?'＋':'·','cell'+(rec?' plan':''));btn.type='button';btn.setAttribute('aria-label',label(k));btn.setAttribute('aria-pressed',String(has));btn.title=label(k);btn.onclick=()=>{has?existing.delete(k):existing.add(k);render();grid.querySelectorAll('button')[k].focus()};grid.append(btn)}}
+ $('stats').replaceChildren();for(const [t,v] of [['現在成立',plan.before+'/'+plan.total],['追加後成立',plan.complete+'/'+plan.total],['追加枚数',plan.add.length+'枚']]){const box=el('div');box.append(el('small',t),el('strong',v));$('stats').append(box)}
+ $('summary').textContent=plan.complete>plan.before?'新たに '+(plan.complete-plan.before)+' 組の比較が可能になります。':'この予算で新たな4枚セットは完成しません。';$('tiles').replaceChildren();for(const k of plan.add)$('tiles').append(el('span',label(k),'chip'));if(!plan.add.length)$('tiles').append(el('small','追加なし'));$('apply').disabled=!plan.add.length;
+ $('pairs').replaceChildren();for(const p of plan.pairs){const tr=el('tr');for(const v of [letter(p.i)+' / '+letter(p.j),p.before.map(label).join('、')||'なし',p.after.map(label).join('、')||'なし',p.before.length===0?'成立済':p.after.length===0?'追加で成立':'不足'])tr.append(el('td',v));$('pairs').append(tr)}
+}
+function setup(size,stock,b){n=size;existing=new Set(stock);$('count').value=n;$('budget').max=n*n;$('budget').value=Math.min(b,n*n);render()}
+for(let i=2;i<=8;i++){const o=el('option',i);o.value=i;$('count').append(o)}
+function sample(){setup(6,[0,7,14,1,8,12,3,24],5)}
+$('count').onchange=()=>setup(Number($('count').value),[],Number($('budget').value));$('budget').oninput=render;$('sample').onclick=sample;$('clear').onclick=()=>{existing.clear();render()};$('apply').onclick=()=>{plan.add.forEach(k=>existing.add(k));render()};$('print').onclick=()=>window.print();$('csv').onclick=()=>{const lines=['pair,missing_before,missing_after,status',...plan.pairs.map(p=>[letter(p.i)+'/'+letter(p.j),p.before.map(label).join('|'),p.after.map(label).join('|'),p.after.length?'incomplete':'complete'].join(',')),'','recommended_tile',...plan.add.map(label)];const u=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=u;a.download='glazepair-plan.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};sample();
+</script></html>
