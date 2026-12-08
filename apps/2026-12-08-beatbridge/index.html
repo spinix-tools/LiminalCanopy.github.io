@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>BeatBridge — Siteswap transition lab</title><style>
+*{box-sizing:border-box}body{margin:0;background:#101e29;color:#ebf2ee;font:15px/1.65 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 64px}header{padding:18px 0 24px;border-bottom:1px solid #34505b}h1{font-size:clamp(36px,8vw,64px);letter-spacing:-.06em;line-height:1.1;margin:8px 0;color:#bcebd5}h2{font-size:20px;margin:0 0 12px}p{margin:6px 0 14px}.eyebrow{font-size:12px;letter-spacing:.2em;color:#9fc8ca}.sub{color:#abc0c4;font-size:13px}.panel{background:#192d38;border:1px solid #34505b;border-radius:15px;padding:18px;margin-top:16px;min-width:0}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}label{display:grid;gap:4px;font-weight:600}input,select,button{font:inherit;color:inherit;border:1px solid #55737d;background:#11242e;border-radius:8px;padding:10px;min-width:0}button{cursor:pointer}button.primary{background:#bcebd5;color:#132d28;font-weight:700;border:0}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f6c486;outline-offset:2px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}.stat{background:#11242e;border-radius:10px;padding:10px}.stat strong{display:block;font-size:clamp(22px,5vw,34px);line-height:1.3;color:#bcebd5}.scroll{overflow:auto;max-width:100%;padding-bottom:8px}table{border-collapse:separate;border-spacing:4px;font-size:13px}th{font-weight:500;white-space:nowrap;color:#b7ccd0}td{text-align:center}td button{min-width:43px;padding:7px;background:#214940;border-color:#538478}td button.no{background:#392f36;border-color:#795b60;color:#f2b6a8}td button.selected{outline:2px solid #f7d39a;outline-offset:1px}.sequence{font:600 clamp(21px,5vw,32px)/1.4 ui-monospace,monospace;color:#bcebd5;overflow-wrap:anywhere}.state{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px;max-width:520px}.slot{text-align:center;padding:7px 1px;border:1px solid #41616a;border-radius:6px;color:#a9bbc0;font-size:12px}.slot.on{background:#bcebd5;color:#162f29;font-weight:bold}.slot.now{border:2px solid #e6b77b}.error{color:#ffc1b3}footer{margin-top:24px;color:#a9bdc4;font-size:13px}@media(max-width:520px){.fields{grid-template-columns:1fr}.panel{padding:13px}main{padding:12px 10px 40px}}
+</style></head><body><main><header><div class="eyebrow">JUGGLING / TRANSITION LAB / 01</div><h1>BeatBridge</h1><p>投げられる数字だけで、パターンをつなぐ。</p><div class="sub">Find the shortest legal bridge between two siteswap phases.</div></header>
+<section class="panel"><h2>01 — 条件 / Constraints</h2><div class="fields"><label>元のパターン / From<input id="a" value="3" maxlength="12" spellcheck="false"></label><label>次のパターン / To<input id="b" value="51" maxlength="12" spellcheck="false"></label><label>接続中に許可する数字 / Allowed bridge throws<input id="allow" value="01234" maxlength="10" spellcheck="false"></label><label>入口の手 / Entry hand relative to exit<select id="parity"><option value="any">任意 / Either</option><option value="same">同じ手 / Same (even beats)</option><option value="opposite">反対の手 / Opposite (odd beats)</option></select></label></div><p class="sub">0=投げない拍。数字は着地までの拍数。制約は接続区間のみ。元・先のパターンは制約外。/ Digits denote beats to next throw; 0 means empty beat. Restrictions apply only to the bridge.</p><div class="actions"><button class="primary" id="run">計算 / Analyze</button><button id="sample">例に戻す / Example</button><button id="save" disabled>JSON 保存 / Export</button></div><p id="status" role="status" aria-live="polite"></p></section>
+<section class="panel" id="results" hidden><h2>02 — 位相比較 / Phase matrix</h2><div class="stats"><div class="stat"><span class="sub">Balls / 球</span><strong id="balls"></strong></div><div class="stat"><span class="sub">Reachable / 成立</span><strong id="reachable"></strong></div><div class="stat"><span class="sub">Min beats / 最短</span><strong id="minimum"></strong></div></div><p class="sub">各行は元パターンの次の投球位置、各列は先パターンの開始位置。数字は必要拍数、×は指定制約で到達不能。セルを選択。/ Row: next source index; column: target entry index. Cell = beats; × = unreachable.</p><div class="scroll"><table id="matrix" aria-label="Phase matrix"></table></div><h2>03 — 接続の検証 / Step through</h2><p id="detail"></p><div id="sequence" class="sequence"></div><p id="stateLabel" class="sub"></p><div class="state" id="slots"></div><div class="actions"><button id="back">← 前の拍 / Prev</button><button id="next">次の拍 / Next →</button></div><p class="sub">各升目は今から何拍後に球が到着するかを示す。強調枠は現在の拍。/ Filled slots show scheduled arrivals; outlined slot is now.</p></section>
+<footer>単独・左右交互・非マルチプレックスの数学モデル。実際の投球の難易度・空間衝突は評価しません。/ Solo vanilla siteswap only; not a physical simulator. No tracking, no network requests.</footer></main><script>
+(function(root){
+'use strict';
+const H=9;
+function pattern(raw){
+ const s=String(raw).trim(); if(!/^[0-9]{1,12}$/.test(s))throw Error('パターンは数字0〜9を1〜12桁 / Use 1–12 digits (0–9).');
+ const a=[...s].map(Number),n=a.length;
+ if(new Set(a.map((h,i)=>(i+h)%n)).size!==n)throw Error('着地衝突のある無効なパターン / Invalid landing permutation.');
+ const balls=a.reduce((x,y)=>x+y,0)/n;
+ if(balls<1)throw Error('ボールは1個以上 / At least one prop.');
+ const states=a.map((_,p)=>{let m=0;for(let t=-H;t<0;t++){const h=a[((p+t)%n+n)%n],land=t+h;if(h>0&&land>=0)m|=1<<land;}return m;});
+ return {s,a,balls,states};
+}
+function step(m,h){
+ if(h===0)return m&1?-1:m>>1;
+ if(!(m&1)||(m&(1<<h)))return -1;
+ return (m|(1<<h))>>1;
+}
+function search(start,allowed){
+ const prev=new Int32Array(1024).fill(-2),via=new Int8Array(1024),dist=new Int16Array(1024).fill(-1),q=[start*2];
+ prev[q[0]]=-1;dist[q[0]]=0;
+ for(let i=0;i<q.length;i++){const k=q[i],m=k>>1,p=k&1;for(const h of allowed){const t=step(m,h);if(t<0)continue;const z=t*2+(1-p);if(dist[z]>=0)continue;dist[z]=dist[k]+1;prev[z]=k;via[z]=h;q.push(z);}}
+ return {prev,via,dist};
+}
+function route(tree,target,parity){
+ const e=target*2,o=e+1,d=tree.dist;
+ let k=parity==='same'?e:parity==='opposite'?o:d[e]<0?o:d[o]<0||d[e]<=d[o]?e:o;
+ if(d[k]<0)return null;
+ const throws=[],states=[k>>1];while(tree.prev[k]>=0){throws.push(tree.via[k]);k=tree.prev[k];states.push(k>>1);}
+ return {throws:throws.reverse(),states:states.reverse()};
+}
+function solve(aRaw,bRaw,allowRaw,parity){
+ const a=pattern(aRaw),b=pattern(bRaw),s=String(allowRaw).trim();
+ if(a.balls!==b.balls)throw Error('ボール数が異なります / Prop counts differ.');
+ if(!/^[0-9]{1,10}$/.test(s))throw Error('許可する数字0〜9を入力 / Enter allowed digits.');
+ if(!['any','same','opposite'].includes(parity))throw Error('Invalid parity');
+ const allowed=[...new Set([...s].map(Number))].sort((x,y)=>x-y);
+ const matrix=a.states.map(m=>{const t=search(m,allowed);return b.states.map(v=>route(t,v,parity));});
+ return {a,b,allowed,parity,matrix};
+}
+const api={pattern,step,search,route,solve};if(typeof module==='object'&&module.exports)module.exports=api;else root.BeatBridge=api;
+})(typeof globalThis==='object'?globalThis:this);
+</script><script>
+'use strict';const $=id=>document.getElementById(id);let data=null,ri=0,ci=0,pos=0;
+function invalidate(){data=null;$('results').hidden=true;$('save').disabled=true;$('status').textContent='条件変更：再計算してください / Recalculate after edits.';}
+function analyze(){invalidate();try{data=BeatBridge.solve($('a').value,$('b').value,$('allow').value,$('parity').value);const all=data.matrix.flat(),ok=all.filter(Boolean);$('balls').textContent=data.a.balls;$('reachable').textContent=ok.length+'/'+all.length;$('minimum').textContent=ok.length?Math.min(...ok.map(x=>x.throws.length)):'—';ri=0;ci=0;let best=Infinity;data.matrix.forEach((r,i)=>r.forEach((x,j)=>{if(x&&x.throws.length<best){ri=i;ci=j;best=x.throws.length;}}));pos=0;draw();$('results').hidden=false;$('save').disabled=false;$('status').className='';$('status').textContent='計算完了 / Complete';}catch(e){data=null;$('status').className='error';$('status').textContent=e.message;}}
+function add(parent,tag,t){const e=document.createElement(tag);if(t!==undefined)e.textContent=t;parent.append(e);return e;}
+function draw(){const table=$('matrix');table.replaceChildren();const head=add(table,'tr');add(head,'th','A → B');data.b.a.forEach((h,j)=>add(head,'th',(j+1)+':'+h));data.matrix.forEach((row,i)=>{const tr=add(table,'tr');add(tr,'th',(i+1)+':'+data.a.a[i]);row.forEach((r,j)=>{const b=add(add(tr,'td'),'button',r?String(r.throws.length):'×');b.className=(r?'':'no ')+(i===ri&&j===ci?'selected':'');b.setAttribute('aria-label',`A${i+1} to B${j+1}: ${r?r.throws.length+' beats':'unreachable'}`);b.setAttribute('aria-pressed',String(i===ri&&j===ci));b.onclick=()=>{ri=i;ci=j;pos=0;draw();};});});detail();}
+function detail(){const r=data.matrix[ri][ci];$('detail').textContent=`A ${ri+1} → B ${ci+1} | `+(r?'接続可能 / Reachable':'到達不能 / Unreachable');$('sequence').textContent=r?(r.throws.join(' ')||'直接 / Direct'):'—';$('stateLabel').textContent=r?`拍 / Step ${pos}/${r.throws.length} · `+(pos<r.throws.length?'次の投球 / Next throw: '+r.throws[pos]:'到達 / Entry state'):'接続中の許可数字か手の条件を変更 / Change bridge restrictions.';$('slots').replaceChildren();if(r)for(let i=0;i<9;i++){const e=add($('slots'),'div',String(i)+(r.states[pos]&(1<<i)?' ●':' ·'));e.className='slot'+(r.states[pos]&(1<<i)?' on':'')+(i===0?' now':'');}$('back').disabled=!r||pos===0;$('next').disabled=!r||pos===r.throws.length;}
+$('back').onclick=()=>{pos--;detail();};$('next').onclick=()=>{pos++;detail();};$('run').onclick=analyze;$('sample').onclick=()=>{$('a').value='3';$('b').value='51';$('allow').value='01234';$('parity').value='any';analyze();};['a','b','allow','parity'].forEach(k=>$(k).addEventListener('input',invalidate));$('save').onclick=()=>{if(!data)return;const blob=new Blob([JSON.stringify({...data,selected:{from:ri+1,to:ci+1}},null,2)],{type:'application/json'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='beatbridge-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};analyze();
+</script></body></html>
