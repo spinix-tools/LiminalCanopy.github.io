@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>AquaBlend Margin | 水ブレンド余裕計算</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f3;color:#19363a;font:16px/1.6 system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:24px 16px 48px}header{background:#164b54;color:white;padding:28px;border-radius:18px}h1{font-size:clamp(26px,5vw,40px);margin:0}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}.tag{font-size:12px;letter-spacing:.15em;color:#b7e7df}section{background:white;border:1px solid #d5e5e5;border-radius:15px;padding:20px;margin-top:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}label{display:block;font-size:14px;font-weight:600}input,select,button{font:inherit;border:1px solid #9ab6b8;border-radius:8px;padding:8px;max-width:100%}input,select{width:100%;background:white;color:#19363a}button{cursor:pointer;background:#176b69;color:white;border:0;font-weight:650;padding:10px 15px}button.secondary{background:#e0eeee;color:#174c50}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.source{padding:12px;background:#f1f7f7;border-radius:10px;margin:8px 0}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.metric{background:#edf5f4;padding:12px;border-radius:9px;font-size:13px}.metric b{display:block;font-size:clamp(20px,4vw,30px)}.warn{color:#a14425}.good{color:#136a52}small,.muted{color:#526c70;font-size:13px}.bar{height:24px;display:flex;border-radius:6px;overflow:hidden;background:#e4eded;margin:10px 0}.bar span{min-width:0;text-align:center;color:white;font-size:12px;overflow:hidden;white-space:nowrap}.a{background:#176b69}.b{background:#496b9a}.c{background:#8a6340}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:8px;border-bottom:1px solid #dce9e9;white-space:nowrap}th{background:#edf5f4}#error{color:#a14425;font-weight:bold}footer{font-size:13px;color:#526c70;padding:12px 0}@media(max-width:450px){section{padding:12px}.metric{padding:8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<body><main><header><div class="tag">AQUABLEND MARGIN / BREW WATER LAB</div><h1>水ブレンド余裕計算</h1><p>測定誤差を見込んで、3種類の水を組み合わせる。<br>Find blends that stay within your target ranges despite uncertainty.</p></header>
+<section><h2>01 / 水の測定値</h2><p class="muted">すべて mg/L（CaCO₃換算）。誤差は ± の上限幅。使用可能量は mL。初期値は架空です。</p><div id="sources"></div></section>
+<section><h2>02 / 目標と計量条件</h2><div class="grid" id="targets"></div><p class="muted">目標範囲は任意設定で、飲用・機器の安全基準ではありません。計量刻みで全量を割り切れるようにします（最大200刻み）。</p><div class="actions"><button id="run">配合を計算 / Calculate</button><button class="secondary" id="reset">初期例 / Reset</button><button class="secondary" id="stress">誤差拡大例 / Stress</button></div><p id="error" role="alert"></p></section>
+<section id="results" hidden aria-live="polite"><h2>03 / 成立する配合</h2><div class="metrics"><div class="metric">全候補<b id="total"></b></div><div class="metric">公称値で適合<b id="nominal"></b></div><div class="metric">全誤差範囲で適合<b id="robust"></b></div></div><p id="status"></p><label>候補を選択（最大20件）<select id="choice"></select></label><div class="bar" id="bar"></div><p id="volumes"></p><div class="scroll"><table><thead><tr><th>項目</th><th>公称値</th><th>最小〜最大</th><th>目標</th></tr></thead><tbody id="bounds"></tbody></table></div><p id="margin"></p><div class="actions"><button id="save">選択結果 JSON 保存</button></div><p class="muted">順位：全誤差範囲適合 → 公称値適合 → その他。同分類では最悪余裕を最大化し、同点は水A、Bの量が少ない順。余裕が負ならその分だけ目標境界を超えます。</p></section>
+<footer>体積加算・濃度の線形混合モデル。誤差範囲の端点を独立に取り得ると仮定します。pH、反応、沈殿、味、飲用適性、機器適合は判定しません。入力は端末内のみ。実測と機器メーカーの指示を優先してください。</footer></main>
+<script id="core">
+function solve(s,t){
+ const ints=a=>a.every(x=>Number.isInteger(x)&&x>=0&&x<=1000000);
+ if(!Array.isArray(s)||s.length!==3||s.some(a=>a.length!==5||!ints(a))||t.length!==6||!ints(t))throw Error('0〜1000000の整数を入力してください。');
+ const [volume,step,gl,gh,kl,kh]=t;
+ if(!volume||!step||volume%step||volume/step>200||gl>gh||kl>kh)throw Error('全量・刻み・目標範囲を確認してください。最大200刻みです。');
+ const n=volume/step,cap=s.map(a=>Math.min(n,Math.floor(a[4]/step))),rows=[];
+ const values=s.map(([g,d,k,e])=>[g,Math.max(0,g-d),g+d,k,Math.max(0,k-e),k+e]);
+ let nominal=0,robust=0;
+ for(let a=0;a<=cap[0];a++)for(let b=0;b<=cap[1]&&a+b<=n;b++){
+  const c=n-a-b;if(c>cap[2])continue;
+  const sums=values[0].map((v,i)=>a*v+b*values[1][i]+c*values[2][i]);
+  const [g,glo,ghi,k,klo,khi]=sums;
+  const nom=g>=gl*n&&g<=gh*n&&k>=kl*n&&k<=kh*n;
+  const slack=Math.min(glo-gl*n,gh*n-ghi,klo-kl*n,kh*n-khi),safe=slack>=0;
+  nominal+=Number(nom);robust+=Number(safe);
+  rows.push({v:[a*step,b*step,c*step],values:sums.map(x=>x/n),margin:slack/n,nom,safe,rank:safe?2:nom?1:0,slack});
+ }
+ rows.sort((a,b)=>b.rank-a.rank||b.slack-a.slack||a.v[0]-b.v[0]||a.v[1]-b.v[1]);
+ return {total:rows.length,nominal,robust,rows};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id), defaults=[[100,10,20,4,1000],[20,6,100,10,1000],[0,2,0,2,1000]],target=[1000,100,40,60,30,50];
+const fields=(prefix,labels,values)=>labels.map((l,i)=>`<label>${l}<input type="number" min="0" max="1000000" step="1" id="${prefix}${i}" value="${values[i]}"></label>`).join('');
+$('sources').innerHTML=defaults.map((a,i)=>`<div class="source"><b>水 ${'ABC'[i]}</b><div class="grid">${fields('s'+i+'-',['総硬度 GH','GH 誤差','アルカリ度 KH','KH 誤差','使用可能量'],a)}</div></div>`).join('');
+$('targets').innerHTML=fields('t',['全量 mL','計量刻み mL','GH 下限','GH 上限','KH 下限','KH 上限'],target);
+let state=null;const fmt=x=>x.toFixed(2),read=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+function invalidate(){state=null;$('results').hidden=true;$('save').disabled=true;$('error').textContent='';}
+function calculate(){invalidate();try{const s=defaults.map((a,i)=>a.map((_,j)=>read('s'+i+'-'+j))),t=target.map((_,i)=>read('t'+i)),r=solve(s,t);state={s,t,r};$('results').hidden=false;for(const k of ['total','nominal','robust'])$(k).textContent=r[k];$('status').className=r.robust?'good':'warn';$('status').textContent=r.robust?'全誤差範囲で成立する配合があります。':r.nominal?'公称値では成立しますが、全誤差範囲の保証はありません。':r.total?'目標を満たす公称配合がありません。':'使用可能量と計量刻みで全量を確保できません。';$('choice').replaceChildren();r.rows.slice(0,20).forEach((p,i)=>{const o=document.createElement('option');o.value=i;o.textContent=`${i+1}: ${p.v.join(' / ')} mL | ${p.safe?'範囲適合':p.nom?'公称適合':'不適合'} | 余裕 ${fmt(p.margin)}`;$('choice').append(o)});$('choice').disabled=!r.total;show();}catch(e){$('error').textContent=e.message;}}
+function show(){const p=state?.r.rows[Number($('choice').value)];$('save').disabled=!p;$('bar').replaceChildren();$('bounds').replaceChildren();$('volumes').textContent='';$('margin').textContent='';if(!p)return;const t=state.t;p.v.forEach((v,i)=>{const el=document.createElement('span');el.className='abc'[i];el.style.width=100*v/t[0]+'%';el.textContent=v?'ABC'[i]:'';$('bar').append(el)});$('volumes').textContent=p.v.map((v,i)=>'ABC'[i]+': '+v+' mL').join('　');for(const [name,i,lo,hi] of [['GH',0,t[2],t[3]],['KH',3,t[4],t[5]]]){const tr=document.createElement('tr');for(const value of [name,fmt(p.values[i]),fmt(p.values[i+1])+' 〜 '+fmt(p.values[i+2]),lo+' 〜 '+hi]){const td=document.createElement('td');td.textContent=value;tr.append(td)}$('bounds').append(tr)}$('margin').textContent='最悪余裕 / Worst margin: '+fmt(p.margin)+' mg/L';}
+function reset(stress=false){defaults.forEach((a,i)=>a.forEach((v,j)=>$('s'+i+'-'+j).value=stress&&[1,3].includes(j)?v+20:v));target.forEach((v,i)=>$('t'+i).value=v);calculate()}
+$('run').onclick=calculate;$('reset').onclick=()=>reset();$('stress').onclick=()=>reset(true);$('choice').onchange=show;document.querySelectorAll('input').forEach(el=>el.oninput=invalidate);$('save').onclick=()=>{const p=state?.r.rows[Number($('choice').value)];if(!p)return;const {s,t,r}=state,data={sources:s,target:t,total:r.total,nominal:r.nominal,robust:r.robust,selected:p};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='aquablend-margin.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};calculate();
+</script></body></html>
