@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const html=fs.readFileSync(__dirname+'/index.html','utf8'),ctx=vm.createContext({});vm.runInContext(html.match(/<script id="core">([\s\S]*?)<\/script>/)[1],ctx);const {parseSrt,plan,exportSrt}=ctx;
+let seed=917;const rand=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)>>>8)%n;
+function brute(cues,o){let best=Infinity;function go(i,prev,cap){if(i===cues.length){best=Math.min(best,cap);return}const c=cues[i],e=o.locks.includes(c.id)?0:o.ext;for(let s=Math.max(0,c.a-e,prev+o.gap);s<=c.a;s++)for(let t=c.z;t<=Math.min(o.end,c.z+e);t++)go(i+1,t,Math.max(cap,Math.ceil(c.n*100000/(t-s))))}go(0,-o.gap,1);return best}
+for(let k=0;k<600;k++){const gap=rand(3),ext=rand(4),n=1+rand(4),cues=[];let a=rand(3);for(let i=0;i<n;i++){const z=a+1+rand(4);cues.push({id:String(i+1),a,z,n:1+rand(5),text:'x'});a=z+gap+rand(4)}const o={target:400,gap,ext,end:a+rand(4),locks:cues.filter(()=>rand(4)===0).map(c=>c.id)},p=plan(cues,o);assert.equal(p.best,brute(cues,o));assert.ok(p.rows.every((r,i)=>r.s<=r.a&&r.t>=r.z&&r.a-r.s<=ext&&r.t-r.z<=ext&&r.s>=0&&r.t<=o.end&&(!i||r.s>=p.rows[i-1].t+gap)&&(!o.locks.includes(r.id)||r.s===r.a&&r.t===r.z)&&r.n*100000<=p.cap*r.d));}
+const s='1\n00:00:00,500 --> 00:00:01,500\n日本語 😀  \n';const c=parseSrt(s);assert.equal(c[0].n,7);assert.equal(c[0].text,'日本語 😀  ');assert.equal(parseSrt(exportSrt(plan(c,{target:400,gap:100,ext:1000,end:4000,locks:[]}).rows))[0].text,c[0].text);
+for(const bad of ['', '1\n00:00:01,000 --> 00:00:00,000\nx','1\n00:00:00,000 --> 00:00:01,000\n<b>x</b>', '1\n00:00:00,000 --> 00:00:01,000\nx\n\n1\n00:00:02,000 --> 00:00:03,000\ny'])assert.throws(()=>parseSrt(bad));
+assert.throws(()=>plan(c,{target:400,gap:100,ext:1000,end:100,locks:[]}));assert.throws(()=>plan(c,{target:400,gap:100,ext:1000,end:4000,locks:['9']}));
+const large=Array.from({length:500},(_,i)=>({id:String(i+1),a:i*2000,z:i*2000+1000,n:8,text:'xxxxxxxx'}));assert.equal(plan(large,{target:400,gap:100,ext:500,end:1000000,locks:[]}).rows.length,500);
+console.log('PASS: 600 exhaustive comparisons; 6 invalid cases; Unicode/text roundtrip; 500 cues');
