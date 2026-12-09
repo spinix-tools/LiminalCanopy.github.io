@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StopPulse — 露光刻み設計</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#161817;color:#f2e9d9;font:16px/1.55 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 48px}header{border-bottom:1px solid #4b4940;margin-bottom:20px;padding-bottom:16px}h1{font-size:clamp(30px,6vw,50px);line-height:1.1;margin:6px 0}h2{font-size:20px;margin:0 0 14px}.eyebrow{color:#e6aa75;letter-spacing:.15em;font-size:12px}p{margin:8px 0;color:#c8c1b4}.panel{background:#222522;border:1px solid #43483e;border-radius:14px;padding:18px;margin:16px 0}.fields,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:12px}label{display:block;font-size:14px;color:#d0c9bd}input,select,button{font:inherit;border:1px solid #77786b;border-radius:8px;color:#f2e9d9;background:#181b19;padding:10px;max-width:100%}input,select{width:100%;margin-top:4px}button{cursor:pointer;background:#e4ae7c;color:#191c18;font-weight:700;border:0}button.secondary{background:#333a32;color:#f2e9d9;border:1px solid #77786b}button:disabled{opacity:.4;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e4ae7c;outline-offset:2px}.actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:15px}.stat{background:#191d19;border-radius:9px;padding:13px}.stat strong{display:block;font-size:26px;color:#e4ae7c;font-variant-numeric:tabular-nums}.strip{display:flex;gap:3px;margin:14px 0;height:55px;overflow:hidden;border-radius:6px}.strip span{flex:1;min-width:0;display:grid;place-items:center;font-size:12px;color:#171917;border:1px solid #868375}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}th,td{text-align:right;padding:8px;border-bottom:1px solid #43483e;white-space:nowrap}th:first-child,td:first-child{text-align:left}th{color:#c8c1b4}.bad{color:#ffb2a2}.note{font-size:13px;color:#bcb5a9}#status{min-height:1.6em}footer{font-size:13px;color:#bcb5a9}@media print{body{background:white;color:black}.panel{background:white;border:1px solid #888}p,label,footer,th,.note,.stat strong{color:black}.stat{background:white}.actions,.fields{display:none}}
+</style><main><header><div class="eyebrow">DARKROOM PREFLIGHT / 01</div><h1>StopPulse</h1><p>暗室の段階露光を、手持ちタイマーの刻みと最短操作時間に合わせる。</p></header>
+<section class="panel"><h2>01 / 露光条件</h2><div class="fields">
+<label>最短の目標露光（秒）<input id="base" type="number" min="0.01" max="3600" step="any" value="2"></label>
+<label>段差（stop）<select id="step"><option value="0.25">1/4</option><option value="0.3333333333333333" selected>1/3</option><option value="0.5">1/2</option><option value="1">1</option></select></label>
+<label>帯の数（2〜20）<input id="count" type="number" min="2" max="20" value="6"></label>
+<label>タイマー刻み（秒）<input id="tick" type="number" min="0.001" max="10" step="0.001" value="0.5"></label>
+<label>最短パルス（刻み数）<input id="minimum" type="number" min="1" max="10000" value="2"></label>
+<label>総露光上限（刻み数）<input id="cap" type="number" min="1" max="10000" value="30"></label>
+</div><div class="actions"><button id="solve">計画を計算</button><button class="secondary" id="reset">サンプルに戻す</button></div><p id="status" role="status" aria-live="polite"></p></section>
+<section class="panel" id="result" hidden><h2>02 / 実行計画</h2><div class="stats"><div class="stat">最大絶対誤差<strong id="error"></strong>stop</div><div class="stat">最終累積露光<strong id="total"></strong>秒</div><div class="stat">単純丸め<strong id="naive"></strong><span class="note">最短パルス・上限の検査</span></div></div><div id="strip" class="strip" aria-label="帯番号（濃度予測ではない）"></div><p class="note">全帯を開けて開始。各パルスの終了後、表の帯番号を覆う。最後は露光終了。図は順番の目印であり、濃度予測ではありません。</p><div class="scroll"><table><thead><tr><th>覆う帯</th><th>目標累積 s</th><th>追加露光 s</th><th>実際累積 s</th><th>誤差 stop</th></tr></thead><tbody id="rows"></tbody></table></div><div class="actions"><button id="save">JSONを保存</button><button id="print" class="secondary">印刷</button></div></section>
+<footer>計画専用（タイマー・光源制御なし）。一定光量、各パルス間は遮光、操作時間は露光に含めないモデル。印画紙の感度・相反則・実機の遅延は補正しません。画面の光が印画紙に安全とは限らないため、暗室外で計画・印刷してください。入力は送信・永続保存しません。</footer></main>
+<script>
+'use strict';
+function plan(o){
+ const {base,step,count,tick,minimum,cap}=o;
+ if(!Number.isFinite(base)||base<.01||base>3600||![.25,1/3,.5,1].includes(step)||!Number.isInteger(count)||count<2||count>20||!Number.isInteger(tick)||tick<1||tick>10000||!Number.isInteger(minimum)||minimum<1||minimum>10000||!Number.isInteger(cap)||cap<1||cap>10000)throw Error('入力範囲を確認してください。');
+ const targets=Array.from({length:count},(_,i)=>base*2**(i*step));
+ const seconds=t=>t*tick/1000, err=(t,i)=>Math.abs(Math.log2(seconds(t)/targets[i]));
+ const rounded=targets.map(t=>Math.round(t*1000/tick));
+ const naiveOK=rounded.every((t,i)=>t-(i?rounded[i-1]:0)>=minimum&&t<=cap);
+ if(count*minimum>cap)return {feasible:false,targets,rounded,naiveOK};
+ let prev=new Float64Array(cap+1).fill(Infinity);prev[0]=0;
+ const back=[];
+ for(let i=0;i<count;i++){
+  const next=new Float64Array(cap+1).fill(Infinity), parent=new Int32Array(cap+1).fill(-1);let best=Infinity,at=-1;
+  for(let t=minimum;t<=cap;t++){
+   const p=t-minimum;if(prev[p]<best){best=prev[p];at=p}
+   if(at>=0){next[t]=Math.max(best,err(t,i));parent[t]=at}
+  }
+  back.push(parent);prev=next;
+ }
+ let last=-1,best=Infinity;for(let t=1;t<=cap;t++)if(prev[t]<best){best=prev[t];last=t}
+ const ticks=Array(count);for(let i=count-1;i>=0;i--){ticks[i]=last;last=back[i][last]}
+ const rows=ticks.map((t,i)=>({band:i+1,target:targets[i],pulseTicks:t-(i?ticks[i-1]:0),pulse:seconds(t-(i?ticks[i-1]:0)),actual:seconds(t),error:Math.log2(seconds(t)/targets[i])}));
+ return {feasible:true,targets,rounded,naiveOK,maxError:best,ticks,rows};
+}
+if(typeof module!=='undefined')module.exports={plan};
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id), ids=['base','step','count','tick','minimum','cap'];let report=null;
+ const fmt=(n,d=3)=>Number(n.toFixed(d)).toString();
+ function invalidate(){report=null;$('result').hidden=true;$('status').textContent='入力変更：再計算してください。'}
+ function run(){invalidate();try{
+  if(ids.some(id=>!$(id).value.trim()))throw Error('すべての項目を入力してください。');
+  const v=Object.fromEntries(ids.map(id=>[id,Number($(id).value)]));const ms=v.tick*1000;if(Math.abs(ms-Math.round(ms))>1e-7)throw Error('刻みは1ms単位で入力してください。');
+  const o={...v,tick:Math.round(ms)},r=plan(o);if(!r.feasible){$('status').textContent='成立しません：帯数 × 最短パルスが総露光上限を超えます。';return}
+  report={version:1,input:o,result:r};$('error').textContent=fmt(r.maxError,4);$('total').textContent=fmt(r.rows.at(-1).actual);$('naive').textContent=r.naiveOK?'成立':'不成立';
+  $('rows').replaceChildren(...r.rows.map(a=>{const tr=document.createElement('tr');for(const value of [a.band,fmt(a.target),fmt(a.pulse),fmt(a.actual),(a.error>0?'+':'')+fmt(a.error,4)]){const td=document.createElement('td');td.textContent=value;tr.append(td)}return tr}));
+  $('strip').replaceChildren(...r.rows.map((a,i)=>{const s=document.createElement('span');s.textContent=a.band;s.style.background=i%2?'#dbb995':'#eee2ca';return s}));
+  $('result').hidden=false;$('status').textContent='指定モデルで最大絶対誤差を最小化しました。';
+ }catch(e){$('status').textContent=e.message}}
+ ids.forEach(id=>$(id).addEventListener('input',invalidate));$('solve').onclick=run;$('reset').onclick=()=>{['2','0.3333333333333333','6','0.5','2','30'].forEach((v,i)=>$(ids[i]).value=v);run()};
+ $('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='stoppulse-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$('print').onclick=()=>window.print();run();
+}
+</script></html>
