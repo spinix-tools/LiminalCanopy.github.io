@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CVGuard | DCC change audit</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f3;color:#192b2b;font:15px/1.65 system-ui,sans-serif}main{max-width:1040px;margin:auto;padding:28px 18px 48px}header{border-top:5px solid #16766d;padding:16px 0}h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1;margin:10px 0;letter-spacing:-.04em}h2{font-size:1.15rem;margin:0 0 10px}p{margin:8px 0}small,.muted{color:#516661}section,article{background:white;border:1px solid #cbd8d4;border-radius:12px;padding:18px;margin:14px 0}textarea{width:100%;min-height:150px;resize:vertical;border:1px solid #899f99;border-radius:6px;padding:12px;font:14px/1.7 monospace;color:#193b36;background:#f8faf9}button{font:inherit;font-weight:650;border:1px solid #16766d;border-radius:7px;background:#16766d;color:white;padding:9px 15px;cursor:pointer}button.secondary{background:white;color:#16645e}button:disabled{opacity:.45;cursor:default}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stats div{background:#eaf3ef;border-radius:8px;padding:10px}.stats b{display:block;font-size:1.7rem}.bad{color:#a53c27}.good{color:#12694d}.pending{color:#835b13}.bits{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:10px 0}.bits span{text-align:center;background:#ecf0ee;border-radius:5px;padding:5px 0;font:12px monospace}.bits .flip{background:#f7dcb0;color:#66420b}.table{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:8px;border-bottom:1px solid #dce5e0;white-space:nowrap}th{font-size:12px;color:#516661}code{overflow-wrap:anywhere}.notice{border-left:3px solid #b98030;padding-left:10px}footer{font-size:12px;color:#516661}button:focus-visible,textarea:focus-visible{outline:3px solid #b98030;outline-offset:2px}@media(max-width:480px){main{padding:16px 12px}section,article{padding:12px}}
+</style></head><body><main><header><small>MODEL RAILWAY / CONFIGURATION AUDIT</small><h1>CVGuard</h1><p>アドレス変更の差分・読戻し監査 / DCC address change audit</p></header>
+<section><h2>01 — 読み取り値と変更先</h2><p>1行1台、最大30台。S=短縮 (1–127)、L=拡張 (128–9983)。末尾4列は任意の読戻し値、未確認は ?。</p><p><code>ID,CV1,CV17,CV18,CV29,S/L,新アドレス[,読戻CV1,CV17,CV18,CV29]</code></p><label for="data">車両データ / Decoder data</label><textarea id="data" spellcheck="false"></textarea><div class="buttons"><button id="run">差分を監査 / Audit</button><button class="secondary" id="sample">サンプル / Sample</button><button class="secondary" id="save" disabled>JSON保存 / Export</button></div><p class="notice">計画・比較専用。実機への書込みは行いません。機器の説明書を優先し、対象車両を隔離して確認してください。非対応ビット・機種別アドレス範囲・CV19などは判定外です。</p><p id="message" role="status" aria-live="polite"></p></section>
+<section id="report" hidden></section><footer>Offline • No analytics • No network requests. Input is not persisted by this app.</footer></main>
+<script id="core">
+const CV=[1,17,18,29];
+function integer(x,min,max){if(!/^\d+$/.test(String(x))||!Number.isSafeInteger(+x)||+x<min||+x>max)throw Error(`整数 ${min}–${max} が必要: ${x}`);return +x}
+function active(v){let l=!!(v[3]&32),n=l?(v[1]-192)*256+v[2]:v[0];return {mode:l?"L":"S",n,valid:l?v[1]>=192&&v[1]<=231&&n>=128&&n<=9983:n>=1&&n<=127}}
+function analyze(raw){
+ const lines=raw.trim().split(/\r?\n/).filter(x=>x.trim()),ids=new Set();
+ if(!lines.length||lines.length>30)throw Error("1–30行で入力してください");
+ const rows=lines.map((line,i)=>{try{
+  const a=line.split(",").map(x=>x.trim());
+  if(a.length!==7&&a.length!==11)throw Error("7列または11列が必要");
+  const [id]=a;if(!/^[A-Za-z0-9_-]{1,24}$/.test(id)||ids.has(id))throw Error("IDは重複しない英数字・_・- (1–24字)");ids.add(id);
+  const old=a.slice(1,5).map(x=>integer(x,0,255)),mode=a[5];
+  if(!["S","L"].includes(mode))throw Error("モードは S または L");
+  const target=integer(a[6],mode==="S"?1:128,mode==="S"?127:9983);
+  const plan=old.slice();plan[3]=(old[3]&223)|(mode==="L"?32:0);
+  if(mode==="S")plan[0]=target;else{plan[1]=192+Math.floor(target/256);plan[2]=target%256}
+  const read=a.length===11?a.slice(7).map(x=>x==="?"?null:integer(x,0,255)):[null,null,null,null];
+  const changed=CV.filter((_,j)=>old[j]!==plan[j]),diff=CV.filter((_,j)=>read[j]!==null&&read[j]!==plan[j]),missing=CV.filter((_,j)=>read[j]===null);
+  return {id,old,plan,read,before:active(old),after:active(plan),changed,diff,missing,status:diff.length?"mismatch":missing.length?"pending":"match"};
+ }catch(e){throw Error(`${i+1}行目: ${e.message}`)}});
+ function clashes(field){const m=new Map();for(const r of rows){const v=r[field];if(!v.valid)continue;const k=v.mode+":"+v.n;m.set(k,[...(m.get(k)||[]),r.id])}return [...m].filter(x=>x[1].length>1).map(([address,ids])=>({address,ids}))}
+ return {rows,beforeClashes:clashes("before"),afterClashes:clashes("after")};
+}
+</script><script>
+const $=id=>document.getElementById(id),sample="A,3,192,128,6,L,1234,3,196,210,38\nB,7,193,0,7,L,1234,7,196,210,39\nC,9,196,210,38,S,12,12,196,210,38\nD,11,192,128,2,S,11,11,?,?,?";
+let result=null;
+function clear(){result=null;$("report").hidden=true;$("report").replaceChildren();$("save").disabled=true;$("message").textContent="未監査 / Run audit"}
+function fill(){
+ clear();
+ try{result=analyze($("data").value)}catch(e){$("message").textContent=e.message;return}
+ const r=result, n=s=>r.rows.filter(x=>x.status===s).length, address=x=>x.valid?x.mode+":"+x.n:"範囲外 "+x.mode+":"+x.n;
+ const clashes=a=>a.length?a.map(x=>x.address+" ("+x.ids.join(", ")+")").join(" / "):"なし";
+ $("report").innerHTML=`<h2>02 — 監査結果 / Results</h2><div class="stats"><div><small>読戻し一致</small><b class="good">${n("match")}</b></div><div><small>差異あり</small><b class="bad">${n("mismatch")}</b></div><div><small>確認不足</small><b>${n("pending")}</b></div><div><small>計画後の重複組</small><b>${r.afterClashes.length}</b></div></div><p>変更前アドレス重複: ${clashes(r.beforeClashes)}<br>計画後アドレス重複: <strong>${clashes(r.afterClashes)}</strong></p><p class="muted">重複は入力車両の主アドレスのみ。読戻し一致は全4値の一致で、走行成功の証明ではありません。</p>`+r.rows.map(x=>`<article><h2>${x.id} · ${address(x.before)} → ${address(x.after)}</h2><p class="${x.status==="match"?"good":x.status==="mismatch"?"bad":"pending"}">${{match:"全4値一致",mismatch:"読戻し差異あり",pending:"読戻し未完了"}[x.status]}</p><p>変更対象: ${x.changed.map(v=>"CV"+v).join(", ")||"なし"} / 差異: ${x.diff.map(v=>"CV"+v).join(", ")||"なし"} / 未確認: ${x.missing.map(v=>"CV"+v).join(", ")||"なし"}</p><small>CV29: bit 7 → bit 0（変更予定のbitだけ着色）</small><div class="bits">${Array.from({length:8},(_,i)=>{let b=7-i,a=(x.old[3]>>b)&1,c=(x.plan[3]>>b)&1;return `<span class="${a!==c?"flip":""}">${b}<br>${a}→${c}</span>`}).join("")}</div><div class="table"><table><thead><tr><th>CV</th><th>変更前</th><th>計画値</th><th>読戻し</th><th>照合</th></tr></thead><tbody>${CV.map((v,i)=>`<tr><td>${v}</td><td>${x.old[i]}</td><td><b>${x.plan[i]}</b></td><td>${x.read[i]??"?"}</td><td class="${x.read[i]===null?"pending":x.diff.includes(v)?"bad":"good"}">${x.read[i]===null?"未確認":x.diff.includes(v)?"差異":"一致"}</td></tr>`).join("")}</tbody></table></div></article>`).join("");
+ $("report").hidden=false;$("save").disabled=false;$("message").textContent="監査完了 / Audit complete";
+}
+$("data").addEventListener("input",clear);$("run").onclick=fill;$("sample").onclick=()=>{$("data").value=sample;fill()};
+$("save").onclick=()=>{if(!result)return;const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="cvguard-audit.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+$("sample").click();
+</script></body></html>
