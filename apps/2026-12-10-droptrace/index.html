@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DropTrace | 捨てレース得点監査</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef4f5;color:#18353d;font:15px/1.65 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px 18px 56px}header{background:#143d49;color:#effafa;padding:28px;border-radius:18px;margin-bottom:20px}h1{font-size:36px;line-height:1.1;margin:8px 0}h2{font-size:19px;margin:0 0 12px}p{margin:6px 0 14px}.eyebrow{font-size:12px;letter-spacing:.16em;color:#a7d9ce}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px}.panel{min-width:0;background:white;border:1px solid #d5e2e4;border-radius:16px;padding:20px}label{font-weight:700;display:block;margin-top:12px}small,.hint{color:#536c72;font-size:12px}textarea,input{display:block;width:100%;font:14px/1.6 ui-monospace,monospace;color:#18353d;background:#f5f9fa;border:1px solid #abc3c7;border-radius:8px;padding:10px;margin:5px 0;resize:vertical}button{background:#176b64;color:white;border:0;border-radius:9px;padding:10px 15px;font:600 14px system-ui;cursor:pointer}button.secondary{background:#e4eff0;color:#18353d}button:disabled{opacity:.5;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.summary{background:#e4f2ee;padding:14px;border-radius:10px;margin:8px 0 16px;overflow-wrap:anywhere}.bad{background:#fbe9e2;color:#893d29}.big{font-size:32px;font-weight:750;line-height:1.2}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:9px 7px;border-bottom:1px solid #dce7e8;text-align:left;vertical-align:top}th{color:#536c72;white-space:nowrap}.pill{display:inline-block;background:#d9efea;color:#15564f;border-radius:5px;padding:0 6px;margin:2px 3px 2px 0}.muted{color:#62777b}.warn{color:#a04128}.details{margin-top:16px}summary{cursor:pointer;font-weight:650}footer{font-size:12px;color:#536c72;margin-top:16px}@media(max-width:730px){.layout{grid-template-columns:1fr}main{padding:12px}header,.panel{padding:16px}h1{font-size:30px}}
+</style>
+<main><header><div class="eyebrow">DROPTRACE / SERIES SCORE AUDIT</div><h1>捨てレース得点監査</h1><p>各レースの得点と途中公表されたネット得点から、矛盾なく成立するカット数の履歴を逆算します。</p><small style="color:#c3e3e3">端末内計算 · 匿名の艇ID · 最大20レース / 100艇</small></header>
+<div class="layout"><section class="panel"><h2>01　監査データ</h2><label for="scores">各レースの得点</label><small>1行＝艇ID, R1, R2…（整数0〜9999）。除外不可の点には ! を付ける。</small><textarea id="scores" rows="5" spellcheck="false"></textarea><label for="nets">公表ネット得点</label><small>同じ形式。未確認の途中得点は ?。0〜199980の整数。一部の艇だけでも可。</small><textarea id="nets" rows="5" spellcheck="false"></textarea><label for="known">既知のカット数（任意）</label><small>各レース終了時点。未確定は ?。空欄ならすべて未確定。</small><input id="known" spellcheck="false"><div class="actions"><button id="run">監査する</button><button class="secondary" id="reset">サンプル</button></div><p class="hint">艇名・氏名など個人情報を入力しないでください。得点は確定済みの値を入力し、コードや順位からの換算は行いません。</p></section>
+<section class="panel"><h2>02　成立する履歴</h2><div id="result" aria-live="polite"></div><div class="actions"><button id="save" disabled>JSON保存</button></div></section></div><footer>モデル：除外可能な最悪得点を指定数だけ除外（足りなければ可能な数まで）。カット数は非減少、各時点で少なくとも1レースを残す。大会固有の規則・訂正・順位決定・小数点・公式認定には非対応。</footer></main>
+<script id="engine">
+function parse(scores,nets,known=''){
+ const lines=s=>s.trim()?s.trim().split(/\r?\n/).map(l=>l.split(',').map(x=>x.trim())):[];
+ const a=lines(scores),b=lines(nets),R=a[0]?.length-1;
+ if(!Number.isInteger(R)||R<1||R>20||a.length>100)throw Error('1〜20レース、1〜100艇を入力してください。');
+ const ids=new Set();
+ function num(s){if(!/^\d{1,4}$/.test(s))throw Error('得点は0〜9999の整数です。');return Number(s)}
+ const boats=a.map(([id,...v])=>{if(!/^[A-Za-z0-9_-]{1,12}$/.test(id)||ids.has(id)||v.length!==R)throw Error('艇IDの重複・形式、またはレース数を確認してください。');ids.add(id);return {id,s:v.map(x=>({p:num(x.replace(/!$/,'')),lock:x.endsWith('!')})),net:Array(R).fill(null)}});
+ const seen=new Set();for(const [id,...v] of b){const boat=boats.find(x=>x.id===id);if(!boat||seen.has(id)||v.length!==R)throw Error('公表得点の艇ID・重複・列数を確認してください。');seen.add(id);boat.net=v.map(x=>{if(x==='?')return null;if(!/^\d{1,6}$/.test(x)||Number(x)>199980)throw Error('公表得点は0〜199980の整数です。');return Number(x)})}
+ const k=known.trim()?known.split(',').map(x=>x.trim()):Array(R).fill('?');if(k.length!==R)throw Error('既知カット数の列数が違います。');
+ const fixed=k.map((x,i)=>{if(x==='?')return null;if(!/^\d{1,2}$/.test(x)||Number(x)>i)throw Error('既知カット数は0〜レース数−1です。');return Number(x)});
+ return {R,boats,fixed};
+}
+function audit({R,boats,fixed}){
+ const rows=Array.from({length:R},(_,i)=>{const ds=Array.from({length:i+1},(_,d)=>d);const evidence=boats.map(b=>{const p=b.s.slice(0,i+1),gross=p.reduce((s,x)=>s+x.p,0),drop=p.filter(x=>!x.lock).sort((a,b)=>b.p-a.p),pred=ds.map(d=>gross-drop.slice(0,d).reduce((s,x)=>s+x.p,0));return {id:b.id,observed:b.net[i],gross,pred,allowed:ds.filter(d=>b.net[i]===null||pred[d]===b.net[i])}});const local=ds.filter(d=>(fixed[i]===null||fixed[i]===d)&&evidence.every(e=>e.allowed.includes(d)));return {race:i+1,fixed:fixed[i],local,evidence,viable:[]}});
+ const f=rows.map((r,i)=>Array.from({length:i+1},(_,d)=>!r.local.includes(d)?0:i===0?1:0));
+ for(let i=1;i<R;i++)for(const d of rows[i].local)f[i][d]=f[i-1].slice(0,d+1).reduce((a,b)=>a+b,0);
+ const count=f[R-1].reduce((a,b)=>a+b,0),dead=f.findIndex(v=>!v.some(Boolean));
+ for(let i=R-1;i>=0;i--)rows[i].viable=rows[i].local.filter(d=>f[i][d]>0&&(i===R-1||rows[i+1].viable.some(e=>e>=d)));
+ let prev=0;const witness=count?rows.map(r=>{prev=r.viable.find(d=>d>=prev);return prev}):null;
+ return {count,firstDead:dead<0?null:dead+1,witness,rows};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);let report=null;
+const sample=['A,1,4,2,5,1\nB,3,2,6!,1,4\nC,2,1,3,2,5','A,1,?,3,?,4\nB,3,?,8,?,9\nC,2,?,3,?,5','?,?,?,?,?'];
+function pills(a){return a.length?a.map(v=>`<span class="pill">${v}</span>`).join(''):'<span class="warn">なし</span>'}
+function render(r){$('result').innerHTML=`<div class="summary ${r.count?'':'bad'}"><div class="muted">整合するカット履歴</div><div class="big">${r.count.toLocaleString('ja-JP')} 通り</div><div>${r.count?(r.count===1?'モデル内で一意':'複数の履歴が整合')+' ／ 実現例：'+r.witness.join(' → '):'R'+r.firstDead+' までの条件が初めて矛盾'}</div></div><div class="scroll"><table><thead><tr><th>時点</th><th>当時点のみ</th><th>全履歴で成立</th></tr></thead><tbody>${r.rows.map(x=>`<tr><th>R${x.race}</th><td>${pills(x.local)}</td><td>${pills(x.viable)}</td></tr>`).join('')}</tbody></table></div><div class="details"><h2>03　艇別の照合証拠</h2><p class="hint">予測値はカット数0,1,…の順。公表値と一致するカット数を表示。</p>${r.rows.map(x=>`<details ${x.race===r.firstDead?'open':''}><summary>R${x.race}（既知：${x.fixed??'?' }）</summary><div class="scroll"><table><tr><th>艇</th><th>公表</th><th>予測</th><th>一致する数</th></tr>${x.evidence.map(e=>`<tr><td>${e.id}</td><td>${e.observed??'?'}</td><td>${e.pred.join(', ')}</td><td>${e.observed===null?'未確認':pills(e.allowed)}</td></tr>`).join('')}</table></div></details>`).join('')}</div>`}
+function invalidate(){report=null;$('save').disabled=true;$('result').textContent='入力を変更しました。「監査する」で再計算してください。'}
+function run(){invalidate();try{const input=parse($('scores').value,$('nets').value,$('known').value);const result=audit(input);report={input,result};render(result);$('save').disabled=false}catch(e){$('result').textContent=e.message}}
+function reset(){['scores','nets','known'].forEach((id,i)=>$(id).value=sample[i]);run()}
+for(const id of ['scores','nets','known'])$(id).addEventListener('input',invalidate);$('run').onclick=run;$('reset').onclick=reset;$('save').onclick=()=>{if(!report)return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='droptrace-audit.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};reset();
+</script></html>
