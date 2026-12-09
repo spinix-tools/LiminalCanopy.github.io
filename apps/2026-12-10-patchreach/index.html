@@ -1,0 +1,44 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PatchReach | パッチケーブル在庫配分</title><style>
+*{box-sizing:border-box}body{margin:0;background:#111b20;color:#e7efed;font:15px/1.65 system-ui,sans-serif}main{max-width:950px;margin:auto;padding:24px 16px 48px}header{border-bottom:1px solid #38505a;margin-bottom:24px;padding-bottom:18px}h1{font-size:clamp(32px,7vw,56px);line-height:1.1;margin:8px 0;color:#a9e9c9;letter-spacing:-.05em}h2{font-size:19px;margin:0 0 12px}.tag{font-size:12px;letter-spacing:.15em;color:#a4b6bd}.muted,small{color:#a4b6bd}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.panel{background:#1b2a31;border:1px solid #38505a;border-radius:14px;padding:18px;margin-bottom:14px}label{display:block;font-weight:700}textarea{width:100%;min-height:160px;resize:vertical;background:#101b20;color:#e7efed;border:1px solid #54717b;border-radius:8px;padding:12px;font:14px/1.65 monospace;margin:8px 0}button{font:inherit;font-weight:700;background:#a9e9c9;color:#11241e;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;margin:3px 5px 3px 0}button.alt{background:#30434c;color:#e7efed}button:disabled{opacity:.4;cursor:default}button:focus-visible,textarea:focus-visible{outline:3px solid #efb569;outline-offset:2px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}.metric{padding:12px;background:#102027;border-radius:8px}.metric b{display:block;font-size:28px;color:#a9e9c9}.warn{color:#ffc57d}.line{display:grid;grid-template-columns:minmax(0,1fr) 100px;gap:8px;align-items:center;border-bottom:1px solid #38505a;padding:10px 0;overflow-wrap:anywhere}.bar{height:8px;background:#40535a;border-radius:6px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:#a9e9c9}.num{text-align:right;font-variant-numeric:tabular-nums}.chip{font-size:12px;color:#a9e9c9}p{margin:8px 0}footer{font-size:12px;color:#a4b6bd}@media(max-width:600px){.grid{grid-template-columns:1fr}.panel{padding:14px}.metrics{gap:5px}.metric{padding:8px}.metric b{font-size:23px}}@media print{body{background:white;color:black}.panel,.metric{background:white;color:black;border:1px solid #aaa}header,.inputs,footer,button{display:none}.muted,small,.metric b,.chip,.warn{color:black}}
+</style><main><header><div class="tag">STUDIO UTILITY / 01</div><h1>PatchReach</h1><p>パッチケーブル在庫配分 — 足りる長さを、足りる本数で。</p><small>モジュラーシンセ向け / ローカル計算 / cm</small></header><div class="grid inputs"><section class="panel"><h2>01　手持ちケーブル</h2><label for="stock">長さ(cm), 本数</label><textarea id="stock" spellcheck="false">15,2
+30,2
+45,1
+60,1
+90,1</textarea><small>最大40行、合計200本。長さは1〜1000cmの整数。</small></section><section class="panel"><h2>02　配線の条件</h2><label for="links">名称, 必要最短(cm), 許容最長(cm)</label><textarea id="links" spellcheck="false">OSC-FILTER,12,35
+LFO-VCA,25,60
+ENV-FILTER,25,30
+CLOCK-SEQ,40,50
+SEQ-OSC,55,70
+MIX-OUT,70,100
+MOD-AUX,20,35</textarea><small>最大100行。実際の取り回し・余裕を含む長さを入力。架空の名称で試せます。</small></section></div><div class="inputs"><button id="go">最適配分を計算</button><button id="reset" class="alt">サンプルに戻す</button></div><p id="status" role="status" aria-live="polite"></p><section id="output" class="panel" hidden><h2>03　配分結果</h2><div class="metrics" id="metrics"></div><div id="assign"></div><h2 style="margin-top:22px">在庫の消費</h2><div id="usage"></div><p class="muted">未配分は、この在庫と長さ条件のもとで同時に接続できない最少本数です。未配分先は同点解によって異なる場合があります。</p><button id="save">JSON保存</button><button id="print" class="alt">印刷</button></section><footer>端子・信号・電気的互換性、経路、実機の抜き差し、ケーブルの実測誤差は検査しません。入力データは送信・自動保存しません。</footer></main><script>
+'use strict';
+function parse(stockText,linkText){
+  function lines(s){return s.trim().split(/\r?\n/).filter(x=>x.trim()).map(x=>x.split(',').map(y=>y.trim()));}
+  function int(s,min,max){if(!/^\d+$/.test(s)||+s<min||+s>max)throw Error('整数の範囲を確認してください');return +s;}
+  const stock=lines(stockText).map(p=>{if(p.length!==2)throw Error('在庫は長さ,本数');return {length:int(p[0],1,1000),count:int(p[1],0,200)};});
+  const links=lines(linkText).map(p=>{if(p.length!==3||!p[0]||p[0].length>60)throw Error('配線は名称,最短,最長');const min=int(p[1],1,1000),max=int(p[2],1,1000);if(min>max)throw Error('最短が最長を超えています');return {name:p[0],min,max};});
+  if(!stock.length||stock.length>40||!links.length||links.length>100||stock.reduce((s,x)=>s+x.count,0)>200)throw Error('在庫1〜40行・合計200本以内、配線1〜100行');
+  return {stock,links};
+}
+function solve({stock,links}){
+  const n=links.length,m=stock.length,S=n+m,T=S+1,N=T+1,g=Array.from({length:N},()=>[]);
+  function edge(a,b,cap,cost){const e={to:b,rev:g[b].length,cap,cost};g[a].push(e);g[b].push({to:a,rev:g[a].length-1,cap:0,cost:-cost});return e;}
+  const refs=links.map((l,i)=>{edge(S,i,1,0);return stock.map((s,j)=>s.length>=l.min&&s.length<=l.max?edge(i,n+j,1,s.length-l.min):null);});
+  stock.forEach((s,j)=>edge(n+j,T,s.count,0));
+  let matched=0,extra=0;
+  while(true){const d=Array(N).fill(Infinity),p=Array(N).fill(-1),q=Array(N).fill(-1),inQ=Array(N).fill(false),queue=[S];d[S]=0;inQ[S]=true;
+    for(let h=0;h<queue.length;h++){const v=queue[h];inQ[v]=false;g[v].forEach((e,k)=>{if(e.cap>0&&d[e.to]>d[v]+e.cost){d[e.to]=d[v]+e.cost;p[e.to]=v;q[e.to]=k;if(!inQ[e.to]){queue.push(e.to);inQ[e.to]=true;}}});}
+    if(!Number.isFinite(d[T]))break;
+    for(let v=T;v!==S;v=p[v]){const e=g[p[v]][q[v]];e.cap--;g[v][e.rev].cap++;}matched++;extra+=d[T];
+  }
+  const used=stock.map(()=>0),rows=links.map((l,i)=>{const j=refs[i].findIndex(e=>e&&e.cap===0);if(j>=0)used[j]++;return {...l,length:j<0?null:stock[j].length,stockIndex:j<0?null:j};});
+  return {matched,missing:n-matched,extra,rows,stock:stock.map((s,j)=>({...s,used:used[j],remaining:s.count-used[j]}))};
+}
+if(typeof module!=='undefined')module.exports={parse,solve};
+</script><script>
+const $=id=>document.getElementById(id),stock=$('stock'),links=$('links'),status=$('status'),output=$('output');const sample=[stock.value,links.value];let result=null;
+function el(tag,txt,cls){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e;}
+function invalidate(){result=null;output.hidden=true;status.textContent='入力を変更しました。再計算してください。';}
+function render(){try{const input=parse(stock.value,links.value),r=solve(input);result={input,result:r};output.hidden=false;status.textContent=r.missing?'一部の配線が在庫条件を満たしません。':'全配線を在庫で賄えます。';$('metrics').replaceChildren(...[['配分済',r.matched+'/'+input.links.length],['未配分',r.missing+'本'],['余長合計',r.extra+'cm']].map(([k,v])=>{const d=el('div',undefined,'metric');d.append(el('small',k),el('b',v));return d;}));$('assign').replaceChildren(...r.rows.map(l=>{const d=el('div',undefined,'line'),a=el('div');a.append(el('strong',l.name),el('div',l.min+'〜'+l.max+' cm','muted'));d.append(a,el('strong',l.length===null?'未配分':l.length+' cm','num '+(l.length===null?'warn':'chip')));return d;}));$('usage').replaceChildren(...r.stock.map(s=>{const d=el('div',undefined,'line'),a=el('div',s.length+' cm'),bar=el('div',undefined,'bar'),fill=el('i');fill.style.width=(s.count?100*s.used/s.count:0)+'%';bar.append(fill);a.append(bar);d.append(a,el('span',s.used+'/'+s.count+' 本','num'));return d;}));}catch(e){result=null;output.hidden=true;status.textContent='入力エラー：'+e.message;}}
+stock.addEventListener('input',invalidate);links.addEventListener('input',invalidate);$('go').onclick=render;$('reset').onclick=()=>{[stock.value,links.value]=sample;render();};$('print').onclick=()=>window.print();$('save').onclick=()=>{if(!result)return;const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='patchreach-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};render();
+</script></html>
