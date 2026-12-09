@@ -1,0 +1,42 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ThreadReserve | 刺繍糸の取り置き計画</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f2ea;color:#203b36;font:16px/1.6 system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:24px}header{background:#21483e;color:#fff;padding:28px;border-radius:18px}h1{margin:0;font-size:clamp(28px,5vw,48px);letter-spacing:-.04em}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}.eyebrow{font-size:12px;letter-spacing:.18em;color:#e4c78b}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin:16px 0}section{background:white;border:1px solid #deded2;border-radius:14px;padding:20px;min-width:0}label{display:block;font-weight:700}textarea{width:100%;min-height:150px;padding:12px;border:1px solid #91a398;border-radius:8px;background:#fbfaf5;color:#203b36;font:15px/1.6 monospace;resize:vertical}button{border:1px solid #21483e;background:#21483e;color:white;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer}button.secondary{background:white;color:#21483e}button:disabled{opacity:.45;cursor:default}button:focus-visible,textarea:focus-visible{outline:3px solid #b78532;outline-offset:2px}.actions{display:flex;gap:8px;flex-wrap:wrap}.muted{color:#52675e;font-size:14px}.metric{font-size:38px;font-weight:750;line-height:1.2}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:9px;text-align:left;border-bottom:1px solid #e2e6de;overflow-wrap:anywhere}th{background:#edf0e8}.bar{height:10px;background:#e7e9e0;border-radius:8px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:#518771}.warn{color:#a13d28}footer{font-size:13px;color:#52675e;margin:20px 0}#status{min-height:28px;overflow-wrap:anywhere}#result{overflow-wrap:anywhere} @media(max-width:480px){main{padding:12px}section,header{padding:16px}}
+</style><body><main><header><div class="eyebrow">THREADRESERVE / STASH PLANNING LAB</div><h1>刺繍糸の取り置き計画</h1><p>残量が曖昧でも、どの作品を同時に始められるか。購入前に、手持ちの糸を配分する。</p></header><div class="grid"><section><h2>01 / 手持ちの糸 · Stock</h2><label for="stock">色ID, 残量下限, 残量上限</label><p class="muted">単位はcm（同じ本数で束ねた糸の長さ）。メーカー・色・ロットを区別するIDを使用。</p><textarea id="stock" spellcheck="false">310,80,120
+321,50,80
+Blanc,70,90</textarea></section><section><h2>02 / 作品の必要量 · Projects</h2><label for="needs">作品ID, 色ID, 必要量</label><p class="muted">同じ作品の複数色は別行。IDは英数字・日本語可、カンマ不可。最大16作品・40色。</p><textarea id="needs" spellcheck="false">A,310,50
+A,321,30
+B,310,40
+B,Blanc,40
+C,321,40
+C,Blanc,40
+D,310,30
+D,Blanc,30</textarea></section></div><div class="actions"><button id="run">計算 / Analyze</button><button class="secondary" id="reset">例に戻す / Reset</button><button class="secondary" id="save" disabled>JSON保存 / Export</button></div><p id="status" role="status" aria-live="polite"></p><div id="result"></div><footer>在庫の下限・上限は利用者の推定です。糸の切り分け、染色差、必要量の見積誤差は別途考慮してください。入力は外部送信・永続保存しません。</footer></main><script>
+'use strict';
+function parse(stock,needs){
+ const lines=s=>s.trim().split(/\r?\n/).filter(x=>x.trim()).map(x=>x.split(/[,，]/).map(v=>v.trim()));
+ const num=s=>{if(!/^\d{1,7}$/.test(s)||+s>1000000)throw Error('数量は0〜1000000の整数です。');return +s};
+ const id=s=>{if(!s||s.length>60||/[\x00-\x1f]/.test(s))throw Error('IDを確認してください。');return s};
+ const colors=new Map(),projects=new Map();
+ for(const row of lines(stock)){if(row.length!==3)throw Error('在庫は3列です。');const [c,l,h]=row.map((v,i)=>i?num(v):id(v));if(colors.has(c)||l>h)throw Error('色の重複または上下限の逆転です。');colors.set(c,[l,h]);}
+ for(const row of lines(needs)){if(row.length!==3)throw Error('必要量は3列です。');const p=id(row[0]),c=id(row[1]),q=num(row[2]);if(!q)throw Error('必要量は正の整数です。');if(!colors.has(c))colors.set(c,[0,0]);if(!projects.has(p))projects.set(p,new Map());const m=projects.get(p);if(m.has(c))throw Error('同じ作品・色の重複行です。');m.set(c,q);}
+ if(!projects.size||projects.size>16||colors.size>40)throw Error('1〜16作品、最大40色です。');
+ const names=[...projects.keys()],ids=[...colors.keys()],low=ids.map(c=>colors.get(c)[0]),high=ids.map(c=>colors.get(c)[1]),matrix=names.map(p=>ids.map(c=>projects.get(p).get(c)||0));return {names,ids,low,high,matrix};
+}
+function solve(matrix,cap){
+ const n=matrix.length,remain=cap.slice();let best=-1,union=0,intersection=0,witness=0,count=0;
+ function dfs(i,k,mask){if(k+n-i<best)return;if(i===n){if(k>best){best=k;union=intersection=witness=mask;count=1}else if(k===best){union|=mask;intersection&=mask;count++}return}const row=matrix[i];if(row.every((v,j)=>v<=remain[j])){row.forEach((v,j)=>remain[j]-=v);dfs(i+1,k+1,mask|(1<<i));row.forEach((v,j)=>remain[j]+=v)}dfs(i+1,k,mask)}
+ dfs(0,0,0);return {best,count,union,intersection,witness};
+}
+function analyze(stock,needs){const d=parse(stock,needs),total=d.ids.map((_,j)=>d.matrix.reduce((s,r)=>s+r[j],0));return {...d,guaranteed:solve(d.matrix,d.low),optimistic:solve(d.matrix,d.high),shopping:d.ids.map((id,j)=>({id,total:total[j],min:Math.max(0,total[j]-d.high[j]),max:Math.max(0,total[j]-d.low[j])}))}}
+if(typeof module!=='undefined')module.exports={parse,solve,analyze};
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id),stock=$('stock'),needs=$('needs'),initial=[stock.value,needs.value],out=$('result'),status=$('status'),save=$('save');let current=null;
+ function el(tag,txt,cls){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
+ function table(parent,headers,rows){const wrap=el('div',undefined,'scroll'),t=el('table'),head=el('thead'),body=el('tbody'),tr=el('tr');headers.forEach(h=>tr.append(el('th',h)));head.append(tr);rows.forEach(row=>{const tr=el('tr');row.forEach(v=>tr.append(el('td',String(v))));body.append(tr)});t.append(head,body);wrap.append(t);parent.append(wrap)}
+ function names(mask,d){return d.names.filter((_,i)=>mask&(1<<i)).join('、')||'なし'}
+ function classification(s,i){return s.intersection&(1<<i)?'必須':s.union&(1<<i)?'選択可':'対象外'}
+ function invalidate(){current=null;out.replaceChildren();save.disabled=true;status.textContent='入力を変更しました。再計算してください。'}
+ function render(d){out.replaceChildren();const grid=el('div',undefined,'grid');for(const [title,s] of [['下限で確保できる / Guaranteed',d.guaranteed],['上限なら可能 / Optimistic',d.optimistic]]){const sec=el('section'),bar=el('div',undefined,'bar'),fill=el('i');fill.style.width=100*s.best/d.names.length+'%';bar.append(fill);sec.append(el('h2',title),el('div',s.best+' / '+d.names.length+' 作品','metric'),bar,el('p','最大組合せ：'+s.count+'通り'),el('p','配分例：'+names(s.witness,d)),el('p','すべての最大組合せに含まれる：'+names(s.intersection,d),'muted'));grid.append(sec)}out.append(grid);const sec=el('section');sec.append(el('h2','03 / 作品の選択余地'),el('p','「必須」は最大作品数を達成する全組合せに含まれること。制作の優先順位ではありません。','muted'));table(sec,['作品','下限','上限'],d.names.map((p,i)=>[p,classification(d.guaranteed,i),classification(d.optimistic,i)]));sec.append(el('h2','04 / 全作品を作るための購入量（cm）'));table(sec,['色','必要量','残量範囲','不足量範囲'],d.shopping.map((r,j)=>[r.id,r.total,d.low[j]+'–'+d.high[j],r.min+'–'+r.max]));sec.append(el('h2','05 / 下限での配分例（cm）'));table(sec,['色','使用量','残量下限'],d.ids.map((c,j)=>{const used=d.matrix.reduce((s,r,i)=>s+((d.guaranteed.witness&(1<<i))?r[j]:0),0);return [c,used,d.low[j]-used]}));out.append(sec)}
+ function run(){try{current=analyze(stock.value,needs.value);render(current);save.disabled=false;status.textContent='計算完了。残量が範囲内なら下限の配分例を確保できます。'}catch(e){invalidate();status.textContent=e.message}}
+ stock.addEventListener('input',invalidate);needs.addEventListener('input',invalidate);$('run').onclick=run;$('reset').onclick=()=>{[stock.value,needs.value]=initial;run()};save.onclick=()=>{if(!current)return;const url=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='threadreserve.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};run();
+}
+</script></body></html>
