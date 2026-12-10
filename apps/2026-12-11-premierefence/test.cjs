@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const code=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];const m={exports:{}};new Function('module',code)(m);const {parse,hits,conflict,solve,SAMPLE}=m.exports;
+const sample=solve(parse(SAMPLE));assert.equal(sample.score,17);assert.deepEqual(sample.selected,['World','Japan','Online']);assert.equal(sample.rows.find(x=>x.id==='EarlyTokyo').forced,10);assert.equal(sample.rows.find(x=>x.id==='Osaka').forced,16);
+assert.equal(hits('JP/TOKYO','JP/OSAKA'),false);assert.equal(hits('JP','JP/OSAKA'),true);assert.equal(hits('*','!JP'),true);assert.equal(hits('JP/TOKYO','!JP'),false);
+for(const raw of ['', 'x,2027-02-30,JP,option,-,1','x,2027-01-01,JP,option,-,0','x,2027-01-01,JP,fixed,-,1','x,2027-01-01,JP,option,?,1',SAMPLE+'\n'+SAMPLE])assert.throws(()=>parse(raw));
+assert.throws(()=>solve(parse('a,2027-01-01,JP,fixed,-,0\nb,2027-01-01,JP,fixed,*,0')));
+assert.equal(solve(parse('a,2027-01-01,JP,option,-,5\nb,2027-02-01,FR,fixed,*,0')).rows[0].forced,null);
+let seed=123;const rand=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%n);const areas=['JP/TOKYO','JP/OSAKA','JP','FR/PARIS','*'],rules=['-','*','!JP','JP','JP/OSAKA'];
+// Independent subset enumeration, reimplement territory matching and directed chronology.
+const match=(a,r)=>r==='-'?false:r==='*'||a==='*'?true:r[0]==='!'?!a.startsWith(r.slice(1)):a===r||a.startsWith(r+'/')||r.startsWith(a+'/');
+for(let k=0;k<300;k++){const n=1+rand(9),rows=Array.from({length:n},(_,i)=>({id:'e'+i,date:'2027-01-0'+(1+rand(5)),area:areas[rand(areas.length)],rule:rules[rand(rules.length)],status:'option',weight:1+rand(10)}));let max=-1,count=-1,feasible=0;const forced=Array(n).fill(-1);for(let mask=0;mask<2**n;mask++){const subset=rows.filter((_,i)=>mask>>i&1);if(subset.some(a=>subset.some(b=>a!==b&&a.date<=b.date&&match(a.area,b.rule))))continue;feasible++;const score=subset.reduce((s,a)=>s+a.weight,0);if(score>max||score===max&&subset.length>count){max=score;count=subset.length}for(let i=0;i<n;i++)if(mask>>i&1)forced[i]=Math.max(forced[i],score)}const r=solve(rows);assert.deepEqual([r.score,r.count,r.feasible],[max,count,feasible]);rows.forEach((a,i)=>assert.equal(r.rows.find(b=>b.id===a.id).forced,forced[i]));}
+const big=solve(parse(Array.from({length:18},(_,i)=>`e${i},2027-01-01,JP,option,-,1`).join('\n')));assert.equal(big.feasible,262144);assert.equal(big.score,18);console.log('PASS: 300 reference cases, sample, territory, 6 invalid inputs, fixed conflicts, 18-option boundary');
