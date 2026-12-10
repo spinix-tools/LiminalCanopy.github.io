@@ -8,6 +8,7 @@
 - https://help.shopify.com/en/manual/discounts/discount-combinations
 
 ## 差別化仮説・使用方法
+競合Xoriconは複数割引・丸め・計算履歴・CSVに対応するが、確認した公開画面は単一の元価格を対象とする。差別化は最低注文額を含む二つのモデルの全金額比較。 https://xoricon.com/toolbox/calculator/multiple-discount-calculator/
 既存ECの割引機能を置換せず、設定変更前後の金額を一括比較する独立QAツール。index.htmlをブラウザで開き、定額・定率割引、各最低注文額、適用順、判定/計算基準、丸めを指定して検査。最大20,000件を1円刻みで比較し、差の符号別連続区間、最大差、個別計算履歴、全件CSVを得る。初期例は2,001件中1,501件に差、最大549円。需要・支払意思は未検証。専用ブランチappsの585項目の名称とcoupon/discount/クーポン/割引のコミット検索で明白な重複なし（全ソース比較なし）。
 
 ## テスト
