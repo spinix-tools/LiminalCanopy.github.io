@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],ctx);const plan=ctx.planMoves;
+// Independent breadth-first shortest-path search, including locked empty slots.
+function bfs(a,b,locks,tray){a=a.slice();b=b.slice();if(tray){a.push('-');b.push('-')}const key=x=>JSON.stringify(x),goal=key(b),q=[[a,0]],seen=new Set([key(a)]);for(let k=0;k<q.length;k++){const [s,d]=q[k];if(key(s)===goal)return d;for(let i=0;i<s.length;i++)if(s[i]!=='-'&&!locks.includes(i))for(let j=0;j<s.length;j++)if(s[j]==='-'&&!locks.includes(j)){const t=s.slice();[t[i],t[j]]=[t[j],t[i]];const p=key(t);if(!seen.has(p)){seen.add(p);q.push([t,d+1])}}}return null;}
+function verify(a,b,locks,tray){const min=bfs(a,b,locks,tray);if(min===null){assert.throws(()=>plan(a,b,locks,tray));return}const p=plan(a,b,locks,tray),s=a.slice(),goal=b.slice();if(tray){s.push('-');goal.push('-')}assert.equal(p.moves.length,min);assert.equal(p.optimalCount,min);for(const m of p.moves){assert.equal(s[m.from],m.card);assert.equal(s[m.to],'-');assert(!locks.includes(m.from)&&!locks.includes(m.to));s[m.to]=s[m.from];s[m.from]='-'}assert.deepEqual(s,goal);}
+let seed=12345;const rand=n=>(((seed=(Math.imul(seed,1664525)+1013904223)>>>0)>>>8)%n);function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=rand(i+1);[a[i],a[j]]=[a[j],a[i]]}return a;}
+for(let k=0;k<500;k++){const n=1+rand(6),c=rand(n+1),base=Array.from({length:n},(_,i)=>i<c?'C'+i:'-'),a=shuffle(base),b=shuffle(base),locks=a.flatMap((x,i)=>x===b[i]&&rand(3)===0?[i]:[]);verify(a,b,locks,Boolean(rand(2)))}
+for(const [a,b,l,t] of [[['A','B'],['B','A'],[],true],[['A','B'],['B','A'],[],false],[['A','B','-'],['B','A','-'],[2],false],[['A','-','B'],['B','A','-'],[],false],[['-'],['-'],[0],false]])verify(a,b,l,t);
+for(const args of [[[],[]],[['A'],['A','-']],[['A','A'],['A','A']],[['A'],['B']],[['A','-'],['-','A'],[0]],[['A'],['A'],[1]],[['a b'],['a b']]])assert.throws(()=>plan(...args));
+const a=Array.from({length:360},(_,i)=>'C'+i),b=a.slice(1).concat(a[0]);assert.equal(plan(a,b,[],true).moves.length,361);
+console.log('PASS: 500 seeded BFS cases + 5 fixed BFS cases + 7 invalid cases + 360-slot boundary');
