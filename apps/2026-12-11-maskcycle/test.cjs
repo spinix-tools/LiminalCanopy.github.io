@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(__dirname+'/index.html','utf8');
+const api=vm.runInNewContext(html.match(/<script id="core">([\s\S]*?)<\/script>/)[1]+'\nMaskCycle');
+// Independent reference: rank of unsigned row/column incidence matrix over reals.
+function rank(a){a=a.map(r=>r.slice());let k=0;for(let j=0;j<(a[0]?.length||0)&&k<a.length;j++){let i=a.findIndex((r,i)=>i>=k&&Math.abs(r[j])>1e-8);if(i<0)continue;[a[i],a[k]]=[a[k],a[i]];let v=a[k][j];a[k]=a[k].map(x=>x/v);for(let r=k+1;r<a.length;r++){let f=a[r][j];a[r]=a[r].map((x,c)=>x-f*a[k][c]);}k++;}return k;}
+function reference(m){let es=m.flatMap((r,i)=>r.flatMap((v,j)=>v?[[i,j]]:[])),R=m.length,N=R+m[0].length,A=Array.from({length:N},(_,i)=>es.map(([r,c])=>+(i===r||i===R+c))),k=rank(A);return {df:es.length-k,bridges:es.filter((_,j)=>rank(A.map(r=>r.filter((_,c)=>c!==j)))<k)};}
+let seed=7;const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);function check(m){let a=api.analyze(m),r=reference(m);assert.equal(a.df,r.df);assert.equal(JSON.stringify(a.bridges),JSON.stringify(r.bridges));let p=api.repair(m);assert.equal(reference(p.pattern).bridges.length,0);let add=0;for(let i=0;i<m.length;i++)for(let j=0;j<m[0].length;j++){assert.ok(p.pattern[i][j]>=m[i][j]);add+=p.pattern[i][j]-m[i][j];}assert.equal(p.added.length,add);}
+for(let bits=0;bits<512;bits++)check(Array.from({length:3},(_,i)=>Array.from({length:3},(_,j)=>(bits>>(i*3+j))&1)));
+for(let t=0;t<300;t++){let R=2+Math.floor(rand()*5),C=2+Math.floor(rand()*5);check(Array.from({length:R},()=>Array.from({length:C},()=>+(rand()<.4))));}
+let sample=[[1,1,0,0],[1,1,1,0],[0,0,1,1],[0,0,1,1]];assert.equal(api.analyze(sample).bridges.length,1);assert.equal(api.repair(sample).added.length,1);check(Array.from({length:12},(_,i)=>Array.from({length:12},(_,j)=>+(i===j))));for(let m of [[],[[1]],[[1,0],[0]],[[1,2],[0,0]]])assert.throws(()=>api.analyze(m));console.log('PASS: 512 exhaustive 3x3 + 300 random + 12x12 + sample + 4 invalid');
