@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MusetteCheck | うなり測定監査</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f0e9;color:#172e2b;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px}header{border-bottom:1px solid #aab8ae;padding-bottom:18px;margin-bottom:20px}small{color:#52665e}h1{font-size:clamp(30px,5vw,48px);line-height:1.1;margin:8px 0}h2{font-size:19px;margin:0 0 12px}.layout{display:grid;grid-template-columns:1fr 1.2fr;gap:16px}.panel{background:white;border:1px solid #d2d9cf;border-radius:16px;padding:18px;min-width:0}.fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}.label{grid-column:span 2;font-weight:600;margin-top:7px}input,button{font:inherit;border-radius:8px;padding:9px;border:1px solid #a9b8ae;min-width:0;width:100%}button{cursor:pointer;background:#175c4d;color:white;border:0;font-weight:600}button.secondary{background:#e7ece5;color:#173d32}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:8px;margin-top:15px}.actions>*{flex:1}.metric{font-size:28px;font-weight:700;line-height:1.2}.note{font-size:14px;color:#52665e}.warning{color:#a53c22;font-weight:700}.row{border-top:1px solid #dce4d9;padding:10px 0}.range{display:grid;grid-template-columns:1.5em 1fr;gap:8px;align-items:center}.track{position:relative;background:#e8ede7;height:13px;border-radius:4px}.bar{position:absolute;background:#277d69;height:13px;border-radius:4px;min-width:2px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}footer{margin-top:20px;color:#52665e;font-size:13px}@media(max-width:690px){.layout{grid-template-columns:1fr}.panel{padding:14px}}@media print{body{background:white}.actions{display:none}.layout{display:block}.panel{break-inside:avoid;margin-bottom:10px}}
+</style>
+<main><header><small>REED WORKSHOP / 01 • LOCAL ONLY</small><h1>MusetteCheck</h1><strong>うなり測定から3枚のリードの音高を逆算</strong><p>絶対音高と2音間のうなりの測定範囲を組み合わせ、矛盾・音高順・追加測定の必要性を調べます。</p></header><div class="layout"><section class="panel"><h2>01 / 測定記録 (Hz)</h2><p class="note">絶対音高は全リードに有限範囲を入力。うなりは未測定なら上下とも空欄。小数3桁まで。A/B/Cはリードの識別名です。</p><form id="form"><div id="fields" class="fields"></div><div class="actions"><button>監査する</button><button type="button" class="secondary" id="reset">例に戻す</button></div></form><p class="note">初期例：A=440 Hz、AB=2 Hz、AC=3 Hz、BC未測定。BCが同じ側なら1 Hz、反対側なら5 Hz。</p></section><section class="panel"><h2>02 / 成立する測定モデル</h2><div id="out" aria-live="polite"></div><div class="actions"><button id="save" disabled>JSON保存</button><button class="secondary" id="print">印刷</button></div></section></div><footer>周波数差だけを扱う数理モデルです。音の録音・実機操作・物理的調律の指示は行いません。許容範囲は利用者が設定してください。入力は外部送信されません。</footer></main>
+<script id="core">
+const NAMES=['A','B','C'], PAIRS=[[0,1],[0,2],[1,2]], ORDERS=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+function solve(bounds,beats){
+ if(!Array.isArray(bounds)||bounds.length!==3||!Array.isArray(beats)||beats.length!==3)throw Error('3リード・3ペアが必要です');
+ const ok=r=>Array.isArray(r)&&r.length===2&&r.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=10000000)&&r[0]<=r[1];
+ if(!bounds.every(r=>ok(r)&&r[0]>0)||!beats.every(r=>r===null||ok(r)))throw Error('範囲が不正です');
+ const models=[];
+ for(const order of ORDERS){
+  const d=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>i===j?0:Infinity));
+  const edge=(i,j,w)=>{d[i][j]=Math.min(d[i][j],w)}; // x[j]-x[i]<=w; index 3 is zero
+  bounds.forEach(([l,h],i)=>{edge(3,i,h);edge(i,3,-l)});
+  for(let k=0;k<2;k++)edge(order[k+1],order[k],0);
+  PAIRS.forEach(([i,j],k)=>{if(!beats[k])return;const [l,h]=beats[k];if(order.indexOf(i)>order.indexOf(j))[i,j]=[j,i];edge(i,j,h);edge(j,i,-l)});
+  for(let k=0;k<4;k++)for(let i=0;i<4;i++)for(let j=0;j<4;j++)d[i][j]=Math.min(d[i][j],d[i][k]+d[k][j]);
+  if(d.some((r,i)=>r[i]<0))continue;
+  models.push({order:order.map(i=>NAMES[i]).join(' ≤ '),ranges:NAMES.map((_,i)=>[-d[i][3],d[3][i]]),example:NAMES.map((_,i)=>d[3][i]),beatRanges:PAIRS.map(([i,j])=>{if(order.indexOf(i)>order.indexOf(j))[i,j]=[j,i];return [Math.max(0,-d[j][i]),d[i][j]]})});
+ }
+ const union=k=>{const a=models.map(m=>m.beatRanges[k]).sort((a,b)=>a[0]-b[0]),out=[];for(const r of a){const last=out.at(-1);if(last&&r[0]<=last[1])last[1]=Math.max(last[1],r[1]);else out.push(r.slice())}return out};
+ return {models,beatUnions:PAIRS.map((_,k)=>union(k))};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id), defaults=[[440,440],[435,445],[435,445],[2,2],[3,3],['','']], labels=['A 音高','B 音高','C 音高','A–B うなり','A–C うなり','B–C うなり'];
+const fmt=v=>(v/1000).toFixed(3), range=r=>fmt(r[0])+' – '+fmt(r[1]), esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+let report=null;
+$('fields').innerHTML=labels.map((l,i)=>'<div class="label">'+l+'</div>'+[0,1].map(j=>'<input aria-label="'+l+' '+(j?'上限':'下限')+'" id="v'+i+j+'" inputmode="decimal" placeholder="'+(j?'上限':'下限')+'">').join('')).join('');
+function invalidate(){report=null;$('save').disabled=true;$('out').textContent='入力を変更しました。監査を実行してください。'}
+function parse(s){if(!/^\d{1,5}(\.\d{1,3})?$/.test(s))throw Error('0以上・小数3桁までの数値を入力してください');const [a,b='']=s.split('.');return Number(a)*1000+Number(b.padEnd(3,'0'))}
+function run(){try{const all=labels.map((_,i)=>{const a=[0,1].map(j=>$('v'+i+j).value.trim());if(i>=3&&a.every(x=>x===''))return null;return a.map(parse)}),bounds=all.slice(0,3),beats=all.slice(3),result=solve(bounds,beats);report={unit:'mHz',bounds,beats,...result};$('save').disabled=false;const m=result.models;const lo=Math.min(...bounds.map(r=>r[0])),hi=Math.max(...bounds.map(r=>r[1])),span=Math.max(1,hi-lo);$('out').innerHTML='<div class="metric">'+m.length+' / 6 音高順</div>'+(m.length?'':'<p class="warning">測定範囲に矛盾があります。</p>')+'<p class="note">同音の場合は複数の順序に重複して含まれます。順序数は物理的解の個数ではありません。</p>'+m.map(x=>'<div class="row"><strong>'+esc(x.order)+'</strong>'+x.ranges.map((r,i)=>'<div class="range"><b>'+NAMES[i]+'</b><div><div class="track"><span class="bar" style="left:'+100*(r[0]-lo)/span+'%;width:'+100*(r[1]-r[0])/span+'%"></span></div><small>'+range(r)+' Hz</small></div></div>').join('')+'<small>同時に成立する例: '+x.example.map(fmt).join(' / ')+' Hz</small></div>').join('')+'<h2 style="margin-top:18px">追加測定の予測範囲</h2>'+result.beatUnions.map((u,i)=>'<div class="row"><b>'+labels[i+3]+'</b> '+(u.length?u.map(range).join(' または ')+' Hz':'—')+(beats[i]===null?' <small>未測定</small>':'')+'</div>').join('');}catch(e){report=null;$('save').disabled=true;$('out').innerHTML='<p class="warning">'+esc(e.message)+'</p>'}}
+function reset(){defaults.forEach((r,i)=>r.forEach((v,j)=>$('v'+i+j).value=v));run()}
+$('form').addEventListener('submit',e=>{e.preventDefault();run()});$('form').addEventListener('input',invalidate);$('reset').onclick=reset;$('print').onclick=()=>window.print();$('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='musettecheck.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};reset();
+</script></html>
