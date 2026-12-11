@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const core=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1];
+const c=vm.createContext({});vm.runInContext(core,c);const {parse,pitch,name,analyze,evaluate}=c;
+assert.equal(pitch('C4'),48);assert.equal(pitch('Db4'),49);assert.equal(pitch('B#3'),48);assert.equal(pitch('Cb4'),47);assert.equal(name(-1),'B-1');
+const sample=parse(vm.runInContext('SAMPLE',c));const a=analyze(sample);assert.equal(a.strict.filter(x=>!x.bad).length,0);assert.deepEqual(Array.from(a.flex.filter(x=>!x.bad),x=>x.shift),[1,2]);assert.equal(a.bestFlex,1);assert.equal(a.flex[13].rows[2].o,-12);
+const bad=['','A | 0 | C4 | C3 | C4 | 1','A | 25 | C4 | C5 | C4 | 1','A | 0 | C4 | C5 | X4 | 1','A | 0 | C4 | C5 | C4 | 2','A | 0 | C4 | C5 | | 1','A | 0 | C4 | C5 | C4 | 1\nA | 0 | C4 | C5 | C4 | 1','A | 0 | C4 | C5 | C4 |'];for(const s of bad)assert.throws(()=>parse(s));
+// Independent exhaustive enumeration of combinations of octave moves.
+let seed=812;function rnd(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return (seed>>>8)%n}
+function reference(parts,s,flex){let best=null;function visit(i,count,dist,changed){if(i===parts.length){const v=[count,dist,changed];if(!best||v[0]<best[0]||v[0]===best[0]&&(v[1]<best[1]||v[1]===best[1]&&v[2]<best[2]))best=v;return}const p=parts[i];for(const o of flex&&p.allow?[-12,0,12]:[0]){let n=0,d=0;for(const x of p.notes){const y=x+s+o;if(y<p.lo){n++;d+=p.lo-y}else if(y>p.hi){n++;d+=y-p.hi}}visit(i+1,count+n,dist+d,changed+(o!==0))}}visit(0,0,0,0);return best}
+for(let i=0;i<300;i++){const parts=Array.from({length:1+rnd(5)},(_,j)=>{const lo=25+rnd(35);return {id:String(j),lo,hi:lo+rnd(26),offset:rnd(25)-12,allow:!!rnd(2),notes:Array.from({length:1+rnd(9)},()=>20+rnd(65))}});const s=rnd(25)-12;for(const flex of [false,true]){const r=evaluate(parts,s,flex);assert.deepEqual([r.bad,r.overflow,r.changed],reference(parts,s,flex));for(const row of r.rows){const p=parts.find(x=>x.id===row.id);assert(row.notes.every((n,j)=>n===p.notes[j]+s+row.o&&row.sounding[j]===n+p.offset));assert(flex&&p.allow||row.o===0)}}}
+const max=parse(Array.from({length:24},(_,i)=>`P${i} | -2 | C3 | C6 | ${'C4 '.repeat(300).trim()} | 1`).join('\n'));assert.equal(analyze(max).strict.length,25);
+console.log('PASS: sample, pitch, 8 invalid inputs, 600 exhaustive comparisons, 24×300 boundary');
