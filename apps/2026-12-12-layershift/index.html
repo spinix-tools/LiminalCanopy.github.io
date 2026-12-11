@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LayerShift | CSSレイヤー移行検査</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f4;color:#152d38;font:15px/1.65 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:24px 16px 48px}header{background:#183744;color:#fff;padding:24px;border-radius:16px}h1{margin:0;font-size:32px}h2{font-size:18px;margin:0 0 12px}p{margin:8px 0}small,.muted{color:#526773}header small{color:#b4d9d9}.panel{background:white;border:1px solid #cedade;border-radius:12px;padding:16px;margin-top:14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid>*{min-width:0}label{display:block;font-weight:650}input,textarea{width:100%;border:1px solid #9cafb6;border-radius:6px;padding:9px;font:14px/1.5 ui-monospace,monospace;background:#fbfdfe;color:#17343e}textarea{min-height:152px;resize:vertical}button{border:1px solid #1c615e;background:#1c615e;color:white;border-radius:7px;padding:10px 14px;font:inherit;font-weight:650;cursor:pointer}button.alt{background:white;color:#1c615e}button:disabled{opacity:.45;cursor:default}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#eef5f4;border-radius:8px;padding:10px}.stat b{display:block;font-size:26px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid #d9e3e6;vertical-align:top;overflow-wrap:anywhere}th{background:#eef4f6}.swatch{display:inline-block;width:13px;height:13px;border:1px solid #7b8d95;border-radius:3px;margin-right:4px;vertical-align:middle}.warn{color:#a14221}.good{color:#1b6756}details{margin-top:10px}summary{cursor:pointer}code{overflow-wrap:anywhere}#error{white-space:pre-wrap;color:#a14221}footer{margin-top:18px;color:#526773} @media(max-width:650px){.grid{grid-template-columns:1fr}main{padding:12px}header{padding:18px}.stat b{font-size:22px}th,td{padding:6px}}
+</style><main><header><small>CSS MIGRATION WORKBENCH / 01</small><h1>LayerShift</h1><p>同じ宣言・同じ要素で、<code>@layer</code> の順序だけを変更。色の変化と勝者の交代を別々に検査する。</p></header>
+<section class="panel"><h2>01 / 比較条件</h2><div class="grid"><label>順序 A（移行前）<input id="a" value="base, components, utilities"></label><label>順序 B（移行後）<input id="b" value="utilities, components, base"></label></div><p class="muted">左から先に宣言されるレイヤー。1〜6個、A/Bは同じ名前集合。通常宣言は後が強く、important は逆です。</p><div class="grid"><label>宣言（上からソース順）<textarea id="rules" spellcheck="false">R1 | base | button | #355577 | normal
+R2 | components | #buy.primary | #136b5c | normal
+R3 | utilities | .primary | #b55522 | normal
+R4 | base | .notice | #9a3412 | important
+R5 | utilities | .notice | #1d4ed8 | important
+R6 | - | .fixed | #333333 | normal
+R7 | components | .quiet | #136b5c | normal
+R8 | utilities | .quiet | #136b5c | normal</textarea></label><label>検査対象（架空要素）<textarea id="cases" spellcheck="false">購入 | button#buy.primary
+通知 | p.notice
+固定 | button.primary.fixed
+静かな表示 | div.quiet
+未指定 | span.other</textarea></label></div><p class="muted">宣言: ID | layer（- はレイヤーなし） | 単一複合セレクター | #RRGGBB | normal/important。対象: ラベル | タグ#id.class。英数字・_・- の識別子（数字開始不可）、タグ/ID/class/* のみ。最大60宣言・30対象。</p><div class="actions"><button id="run">比較する</button><button id="reset" class="alt">サンプルに戻す</button><button id="save" class="alt" disabled>JSON保存</button></div><p id="error" role="alert"></p></section>
+<section id="output" class="panel" hidden><h2>02 / 変更影響</h2><div class="stats" id="stats"></div><div class="scroll"><table><thead><tr><th>対象</th><th>A 勝者 / 色</th><th>B 勝者 / 色</th><th>差分</th></tr></thead><tbody id="rows"></tbody></table></div><div id="details"></div><h2 style="margin-top:20px">03 / Bの隣接交換候補</h2><p class="muted">Bの隣り合うレイヤーを1組だけ交換し、Aからの色変更数と勝者変更数を再計算します。意図した変更かは人間が判断してください。</p><div class="scroll"><table><thead><tr><th>候補順序</th><th>色変更</th><th>勝者変更</th><th></th></tr></thead><tbody id="swaps"></tbody></table></div></section><footer>オフライン・外部送信なし。author stylesheet の直接指定 color のみ。継承、インライン、擬似クラス、結合子、入れ子レイヤー、@scope、アニメーション、revert-layer 等は対象外。未指定は「宣言なし」であり実際の計算色ではありません。</footer></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), ident='[A-Za-z_][A-Za-z0-9_-]*';
+function parseSelector(s,target=false){
+  if(s.length>180||!new RegExp('^(?:'+ident+'|\\*)?(?:[.#]'+ident+')*$').test(s)||!s)throw Error('非対応セレクター: '+s);
+  const tag=s.match(/^[A-Za-z_][A-Za-z0-9_-]*|^\*/)?.[0]||'*', tokens=s.match(/[.#][A-Za-z_][A-Za-z0-9_-]*/g)||[],ids=tokens.filter(x=>x[0]==='#').map(x=>x.slice(1)),classes=tokens.filter(x=>x[0]==='.').map(x=>x.slice(1));
+  if(target&&(tag==='*'||ids.length>1))throw Error('対象にはタグと最大1つのIDを指定: '+s);
+  return {tag:tag.toLowerCase(),ids,classes,spec:[ids.length,classes.length,tag==='*'?0:1]};
+}
+function parse(a,b,r,c){
+  const order=s=>{const x=s.split(',').map(t=>t.trim());if(x.length>6||x.some(t=>!new RegExp('^'+ident+'$').test(t)||/^(initial|inherit|unset|revert|revert-layer|default)$/i.test(t))||new Set(x).size!==x.length)throw Error('レイヤー名は1〜6個の重複しない識別子');return x};
+  const A=order(a),B=order(b);if(A.length!==B.length||A.some(x=>!B.includes(x)))throw Error('A/Bのレイヤー集合が異なります');
+  const lines=(s,n,limit)=>{if(s.length>30000)throw Error('入力が長すぎます');const x=s.split(/\r?\n/).filter(t=>t.trim()).map((t,i)=>{const p=t.split('|').map(z=>z.trim());if(p.length!==n||p.some(z=>!z))throw Error('入力形式エラー '+(i+1)+'行');return p});if(!x.length||x.length>limit)throw Error('行数は1〜'+limit+'件');if(new Set(x.map(p=>p[0])).size!==x.length)throw Error('ID/ラベル重複');return x};
+  const rules=lines(r,5,60).map(([id,layer,selector,color,flag],i)=>{if(layer!=='-'&&!A.includes(layer)||!/^#[0-9a-f]{6}$/i.test(color)||!['normal','important'].includes(flag))throw Error('宣言の設定エラー: '+id);return {id,layer,selector,color:color.toLowerCase(),important:flag==='important',i,...parseSelector(selector)}});
+  const cases=lines(c,2,30).map(([id,selector])=>({id,selector,...parseSelector(selector,true)}));return {A,B,rules,cases};
+}
+function matches(r,t){return (r.tag==='*'||r.tag===t.tag)&&r.ids.every(x=>t.ids.includes(x))&&r.classes.every(x=>t.classes.includes(x))}
+function key(r,o){const layer=r.layer==='-'?o.length:o.indexOf(r.layer);return [Number(r.important),r.important?o.length-layer:layer,...r.spec,r.i]}
+function cmp(a,b){for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]-b[i];return 0}
+function rank(rules,t,o){return rules.filter(r=>matches(r,t)).map(r=>({...r,key:key(r,o)})).sort((a,b)=>cmp(b.key,a.key))}
+const axes=['重要度','レイヤー順位','ID詳細度','class詳細度','タグ詳細度','ソース順'];
+function reason(r){if(r.length<2)return r.length?'唯一の一致':'一致なし';return axes[r[0].key.findIndex((v,i)=>v!==r[1].key[i])]}
+function compare(model,B=model.B){return model.cases.map(t=>{const a=rank(model.rules,t,model.A),b=rank(model.rules,t,B),value=a[0]?.color!==b[0]?.color,winner=a[0]?.id!==b[0]?.id;return {id:t.id,selector:t.selector,a,b,value,winner}})}
+function count(rows){return {value:rows.filter(r=>r.value).length,winner:rows.filter(r=>r.winner).length,sameValue:rows.filter(r=>r.winner&&!r.value).length}}
+function swaps(m){return m.B.slice(1).map((_,i)=>{const order=[...m.B];[order[i],order[i+1]]=[order[i+1],order[i]];return {order,...count(compare(m,order))}}).sort((a,b)=>a.value-b.value||a.winner-b.winner)}
+let report=null;const ids=['a','b','rules','cases'],defaults=ids.map(id=>$(id).value);
+function el(tag,txt,parent){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(parent)parent.append(e);return e}
+function cell(tr,r){const td=el('td',undefined,tr);if(!r){td.textContent='宣言なし';return}const sw=el('span',undefined,td);sw.className='swatch';sw.style.backgroundColor=r.color;td.append(document.createTextNode(r.id+' / '+r.color))}
+function invalidate(){$('output').hidden=true;$('save').disabled=true;$('error').textContent='';report=null}
+function run(){invalidate();try{const m=parse(...ids.map(id=>$(id).value)),rows=compare(m),totals=count(rows),options=swaps(m);report={model:m,rows,totals,options};for(const id of ['stats','rows','details','swaps'])$(id).replaceChildren();for(const [name,v] of [['色の変更',totals.value],['勝者の交代',totals.winner],['同色の交代',totals.sameValue]]){const x=el('div',undefined,$('stats'));x.className='stat';el('small',name,x);el('b',v,x)}
+  for(const r of rows){const tr=el('tr',undefined,$('rows'));el('td',r.id+' / '+r.selector,tr);cell(tr,r.a[0]);cell(tr,r.b[0]);const td=el('td',r.value?'色変更':r.winner?'同色・勝者交代':'不変',tr);td.className=r.value?'warn':'good';const d=el('details',undefined,$('details'));el('summary',r.id+'：A '+reason(r.a)+' / B '+reason(r.b),d);for(const [label,list] of [['A',r.a],['B',r.b]])el('p',label+' 強→弱: '+(list.map(x=>x.id+' ('+x.layer+', '+(x.important?'!important, ':'')+x.spec.join('-')+')').join(' → ')||'なし'),d)}
+  for(const s of options){const tr=el('tr',undefined,$('swaps'));el('td',s.order.join(' → '),tr);el('td',s.value,tr);el('td',s.winner,tr);const btn=el('button','適用',el('td',undefined,tr));btn.className='alt';btn.onclick=()=>{$('b').value=s.order.join(', ');run()}}
+  $('output').hidden=false;$('save').disabled=false;
+}catch(e){$('error').textContent=e.message}}
+ids.forEach(id=>$(id).addEventListener('input',invalidate));$('run').onclick=run;$('reset').onclick=()=>{ids.forEach((id,i)=>$(id).value=defaults[i]);run()};$('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=el('a');a.href=u;a.download='layershift-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};run();
+</script></html>
