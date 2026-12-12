@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ButtonPitch — ボタン穴の制約付き配置</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f3ed;color:#263c36;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 48px}header{margin:12px 0 24px}h1{font-size:clamp(30px,6vw,52px);line-height:1.1;margin:8px 0}h2{font-size:20px;margin:0 0 12px}.tag{font-size:12px;letter-spacing:.13em;color:#47665a;font-weight:700}.panel{background:#fffdf9;border:1px solid #d9dfd5;border-radius:16px;padding:20px;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}label{display:block;font-size:14px;font-weight:650}input,textarea,button{font:inherit}input,textarea{display:block;width:100%;border:1px solid #aab8af;border-radius:8px;background:white;color:#263c36;padding:9px;margin-top:5px}textarea{resize:vertical;min-height:64px}button{border:1px solid #275e4b;border-radius:8px;background:#275e4b;color:white;padding:10px 16px;cursor:pointer;font-weight:650}button.alt{background:white;color:#275e4b}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #c18b47;outline-offset:2px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.muted{color:#53665d;font-size:14px}.metric{background:#e8eee6;border-radius:10px;padding:12px;min-width:0}.metric strong{display:block;font-size:26px;overflow-wrap:anywhere}.warn{color:#8a401d}svg{width:100%;height:auto;display:block;margin:16px 0}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:8px 5px;border-bottom:1px solid #e2e5dd}th:first-child,td:first-child{text-align:left}.scroll{overflow:auto}p{margin:8px 0 14px}@media(max-width:580px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:14px}main{padding:16px 12px}.metric strong{font-size:22px}}
+</style>
+<main><header><div class="tag">BUTTONPITCH / KNITTING WORKBENCH</div><h1>ボタン穴の配置設計</h1><p>模様・縫い目・補強部を避けながら、固定した両端の間にボタン穴を配置します。</p><div class="muted">端末内計算 · 1始まりの目または段 · オフライン</div></header>
+<section class="panel"><h2>01 / 編み地の条件</h2><div class="grid">
+<label>総目数・段数<input id="length" type="number" min="2" max="2000" value="102"></label><label>穴の数<input id="count" type="number" min="2" max="40" value="6"></label><label>穴の幅<input id="width" type="number" min="1" max="2000" value="2"></label><label>先頭の余白<input id="left" type="number" min="0" value="6"></label><label>末尾の余白<input id="right" type="number" min="0" value="6"></label><label>穴間の最低空き<input id="gap" type="number" min="0" value="5"></label></div>
+<label style="margin-top:14px">穴に含めない位置（例：24-29, 58-63）<textarea id="blocked">24-29, 58-63</textarea></label><p class="muted">両端の余白は固定。禁止位置は1始まり・両端を含み、穴の全幅が重ならないようにします。空欄なら制約なし。</p><div class="actions"><button id="run">配置を計算</button><button class="alt" id="clear">禁止位置を解除</button><button class="alt" id="reset">サンプルに戻す</button></div><p id="status" role="status" aria-live="polite"></p></section>
+<section class="panel" id="result" hidden><h2>02 / 配置結果</h2><div class="grid"><div class="metric">理想からの最大ずれ<strong id="maximum"></strong></div><div class="metric">理想からの総ずれ<strong id="sum"></strong></div><div class="metric">丸め配置の違反<strong id="violations"></strong></div></div><svg id="diagram" viewBox="0 0 720 142" role="img" aria-label="禁止位置と理想・提案のボタン穴配置図"></svg><p class="muted">上：理想位置（小数可）／下：提案位置（整数）。橙色は穴を置けない範囲。図は模式表示です。</p><div class="scroll"><table><thead><tr><th>穴</th><th>理想開始</th><th>提案開始–終了</th><th>次の穴までの空き</th></tr></thead><tbody id="rows"></tbody></table></div><p id="pattern"></p><div class="actions"><button id="download">JSONを保存</button></div></section>
+<section class="panel muted"><h2>計算の範囲</h2>理想は両端固定の等間隔位置です。最大絶対ずれを最小化し、その条件下で絶対ずれの合計を最小化します。穴間の間隔そのものの均一性や実物の強度を最適化するものではありません。幅・余白・禁止位置は試し編みと編み図から決めてください。</section></main>
+<script>
+function solve(p){
+ const {length:L,count:n,width:w,left:a,right:b,gap:g,blocked}=p;
+ for(const [v,min,max] of [[L,2,2000],[n,2,40],[w,1,2000],[a,0,2000],[b,0,2000],[g,0,2000]])if(!Number.isInteger(v)||v<min||v>max)throw Error('整数の入力範囲を確認してください。');
+ if(!Array.isArray(blocked)||blocked.length>2000||blocked.some(r=>!Array.isArray(r)||r.length!==2||!r.every(Number.isInteger)||r[0]<1||r[1]>L||r[0]>r[1]))throw Error('禁止位置の範囲が不正です。');
+ const first=a+1,last=L-b-w+1,d=n-1,step=w+g;
+ if(last-first<d*step)return null;
+ const bad=new Uint8Array(L+1);for(const [s,e] of blocked)bad.fill(1,s,e+1);
+ const prefix=new Int32Array(L+1);for(let j=1;j<=L;j++)prefix[j]=prefix[j-1]+bad[j];
+ const ok=j=>j>=first&&j<=last&&prefix[j+w-1]===prefix[j-1];
+ const ideal=Array.from({length:n},(_,i)=>first*d+i*(last-first));
+ const err=(i,j)=>Math.abs(j*d-ideal[i]);
+ const permitted=(i,j)=>ok(j)&&(i!==0||j===first)&&(i!==d||j===last);
+ function pass(bound){let prev=new Float64Array(L+1).fill(Infinity);const parents=[];if(ok(first))prev[first]=0;
+ for(let i=1;i<n;i++){let next=new Float64Array(L+1).fill(Infinity),parent=new Int32Array(L+1).fill(-1),best=Infinity,arg=-1;
+ for(let j=first;j<=last;j++){const k=j-step;if(k>=first&&prev[k]<best){best=prev[k];arg=k}const e=err(i,j);if(arg>=0&&permitted(i,j)&&e<=bound){next[j]=bound===Infinity?Math.max(best,e):best+e;parent[j]=arg}}
+ parents.push(parent);prev=next}return {cost:prev[last],parents}}
+ const m=pass(Infinity).cost;if(!Number.isFinite(m))return null;
+ const second=pass(m),positions=[last];for(let i=n-2;i>=0;i--)positions.unshift(second.parents[i][positions[0]]);
+ const rounded=ideal.map(v=>Math.round(v/d));const invalid=rounded.map((j,i)=>!permitted(i,j)||i>0&&j-rounded[i-1]<step);
+ return {positions,ideal:ideal.map(v=>v/d),rounded,invalid,maxError:m/d,totalError:second.cost/d};
+}
+function parseBlocked(s){if(!s.trim())return [];return s.trim().split(/[,，\n]+/).map(t=>{const m=t.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);if(!m)throw Error('禁止位置は 24-29, 58-63 の形式で入力してください。');return [Number(m[1]),Number(m[2]||m[1])]})}
+if(typeof module!=='undefined')module.exports={solve,parseBlocked};
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id),keys=['length','count','width','left','right','gap'],defaults=[102,6,2,6,6,5];let report=null;
+ const fmt=x=>Number(x.toFixed(3)).toString();
+ function invalidate(){report=null;$('result').hidden=true;$('status').textContent='条件を変更しました。再計算してください。'}
+ function calculate(){invalidate();try{const p=Object.fromEntries(keys.map(k=>[k,$(k).value.trim()===''?NaN:Number($(k).value)]));p.blocked=parseBlocked($('blocked').value);const r=solve(p);if(!r){$('status').textContent='配置不可：固定余白・禁止位置・幅・最低空きの組み合わせを見直してください。';return}
+ report={input:p,result:r};$('maximum').textContent=fmt(r.maxError);$('sum').textContent=fmt(r.totalError);$('violations').textContent=r.invalid.filter(Boolean).length+'件';
+ $('rows').replaceChildren(...r.positions.map((j,i)=>{const tr=document.createElement('tr');for(const v of [i+1,fmt(r.ideal[i]),j+'–'+(j+p.width-1),i+1<r.positions.length?r.positions[i+1]-j-p.width:'—']){const td=document.createElement('td');td.textContent=v;tr.append(td)}return tr}));
+ const parts=[p.left+'目/段'];r.positions.forEach((j,i)=>{parts.push('穴 '+p.width+'目/段');if(i+1<r.positions.length)parts.push((r.positions[i+1]-j-p.width)+'目/段')});parts.push(p.right+'目/段');$('pattern').textContent=parts.join(' → ');
+ const svg=$('diagram');svg.replaceChildren();function rect(x,y,w,h,fill){const el=document.createElementNS('http://www.w3.org/2000/svg','rect');for(const [k,v] of Object.entries({x,y,width:w,height:h,fill,rx:2}))el.setAttribute(k,v);svg.append(el)}const scale=680/p.length;for(const y of [20,84]){rect(20,y,680,38,'#e5e8df');for(const [s,e] of p.blocked)rect(20+(s-1)*scale,y,(e-s+1)*scale,38,'#eac28e')}for(const j of r.ideal)rect(20+(j-1)*scale,25,p.width*scale,28,'#799b9a');for(const j of r.positions)rect(20+(j-1)*scale,89,p.width*scale,28,'#275e4b');
+ $('result').hidden=false;$('status').textContent='配置可能：指定制約内の最適解です。';}catch(e){$('status').textContent=e.message}}
+ for(const k of [...keys,'blocked'])$(k).addEventListener('input',invalidate);$('run').onclick=calculate;$('clear').onclick=()=>{$('blocked').value='';calculate()};$('reset').onclick=()=>{keys.forEach((k,i)=>$(k).value=defaults[i]);$('blocked').value='24-29, 58-63';calculate()};$('download').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='buttonpitch.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};calculate();
+}
+</script>
+</html>
