@@ -1,0 +1,11 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');const html=fs.readFileSync(__dirname+'/index.html','utf8');const ctx=vm.createContext({});vm.runInContext(html.match(/<script id="core">([\s\S]*?)<\/script>/)[1]+'\nthis.api={parse,compute,solve,pc,name}',ctx);const {parse,compute,solve,pc,name}=ctx.api;
+const arr=x=>JSON.parse(JSON.stringify(x));
+const majorPC={Cb:11,Gb:6,Db:1,Ab:8,Eb:3,Bb:10,F:5,C:0,G:7,D:2,A:9,E:4,B:11,'F#':6,'C#':1};
+const minorPC={Abm:8,Ebm:3,Bbm:10,Fm:5,Cm:0,Gm:7,Dm:2,Am:9,Em:4,Bm:11,'F#m':6,'C#m':1,'G#m':8,'D#m':3,'A#m':10};
+for(let s=-7;s<=7;s++)for(let m of [false,true])assert.equal(pc(s,m),(m?minorPC:majorPC)[name(s,m)]);
+let seed=241;const rand=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return (seed>>>8)%n;};
+for(let t=0;t<600;t++){let keys=Array.from({length:1+rand(8)},()=>({pc:rand(12),minor:!!rand(2)})),p={label:'p',shift:rand(49)-24,cap:rand(8)},w=rand(11),r=arr(solve(keys,p,w));let opts=keys.map(k=>Object.entries(k.minor?minorPC:majorPC).map(([n,v],i)=>({v,s:i-7})).filter(x=>x.v===((k.pc+p.shift)%12+12)%12&&Math.abs(x.s)<=p.cap).map(x=>x.s));assert.deepEqual(r.options,opts);let best=Infinity;function go(i,prev,cost){if(i===opts.length){best=Math.min(best,cost);return;}for(let s of opts[i])go(i+1,s,cost+Math.abs(s)+(i?w*Math.abs(s-prev):0));}go(0,0,0);if(best===Infinity)assert(r.impossible.length);else{assert.equal(r.optimized.cost,best);assert(r.baseline.cost>=best);r.optimized.path.forEach((s,i)=>assert(opts[i].includes(s)));}}
+let r=arr(compute(parse('B\nDb\nE','Flute|0|7','1'))).rows[0];assert.deepEqual(r.baseline.path,[5,-5,4]);assert.deepEqual(r.optimized.path,[5,7,4]);assert.equal(r.baseline.cost,33);assert.equal(r.optimized.cost,21);
+for(const args of [['X','a|0|7','1'],['C','a|0|8','1'],['C','a|25|7','1'],['C','a|0|7\na|2|7','1'],['C','a||7','1'],['C','a|0|7',''],['C','a|0|7','11']])assert.throws(()=>parse(...args));
+assert.equal(compute(parse(Array(60).fill('F#').join('\n'),Array.from({length:20},(_,i)=>`p${i}|${i}|7`).join('\n'),'10')).rows.length,20);console.log('PASS: 30 key mappings, 600 exhaustive comparisons, sample, 7 invalid inputs, 20×60 boundary');
+console.log(JSON.stringify(arr(compute(parse('B\nDb\nE','Flute|0|7\nBb Clarinet|2|7\nEb Alto Sax|9|7','1'))).rows.map(x=>({part:x.part.label,baseline:x.baseline,optimized:x.optimized})),null,2));
