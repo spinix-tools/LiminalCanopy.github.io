@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');const s=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1];const c=vm.createContext({});vm.runInContext(s,c);const call=code=>JSON.parse(JSON.stringify(vm.runInContext(code,c)));const eq=(code,v)=>assert.deepEqual(call(code),v);
+eq("iso(parts(Date.parse('2027-03-01T14:00Z'),'Asia/Tokyo'))",'2027-03-01T23:00');
+eq("resolve(Date.parse('2027-03-14T02:30Z'),'America/New_York')",[]);
+eq("resolve(Date.parse('2027-11-07T01:30Z'),'America/New_York').map(iso)",['2027-11-07T05:30','2027-11-07T06:30']);
+eq("resolve(Date.parse('2027-04-04T01:45Z'),'Australia/Lord_Howe').map(iso)",['2027-04-03T14:45','2027-04-03T15:15']);
+eq("iso(parts(Date.parse('2027-03-01T14:00Z'),'Asia/Kathmandu'))",'2027-03-01T19:45');
+eq("outside(Date.parse('2027-03-01T16:30Z'),60,{z:'UTC',start:540,end:1020})",30);
+eq("outside(Date.parse('2027-03-06T10:00Z'),60,{z:'UTC',start:540,end:1020})",60);
+eq("audit(parse('2027-03-07T07:30',3,30,'America/New_York,09:00,18:00')).find(p=>p.anchor==='America/New_York').rows.map(r=>r.utc)",['2027-03-07T07:30Z',null,'2027-03-21T06:30Z']);
+eq("audit(parse('2027-11-07T06:30',2,30,'America/New_York,09:00,18:00')).find(p=>p.anchor==='America/New_York').rows.map(r=>r.utc)",['2027-11-07T06:30Z','2027-11-14T06:30Z']);
+const sample="audit(parse('2027-03-01T14:00',8,60,'Asia/Tokyo,08:00,23:00\\nAmerica/New_York,09:00,18:00\\nEurope/London,09:00,18:00'))";const a=call(sample);assert.equal(a[0].anchor,'America/New_York');assert.deepEqual(a[0].totals,[120,0,0]);assert.equal(a.find(p=>p.anchor==='UTC').total,480);assert(a.every(p=>p.rows[0].utc==='2027-03-01T14:00Z'));
+for(const [date,n,d,z] of [['2027-02-30T00:00',1,30,'UTC,09:00,17:00'],['2027-01-01T00:00',0,30,'UTC,09:00,17:00'],['2027-01-01T00:00',1,121,'UTC,09:00,17:00'],['2027-01-01T00:00',1,30,'Bad/Zone,09:00,17:00'],['2027-01-01T00:00',1,30,'UTC,17:00,09:00'],['2027-01-01T00:00',1,30,'UTC,09:00,17:00\nEtc/UTC,09:00,17:00']])assert.throws(()=>vm.runInContext('parse('+[date,n,d,z].map(JSON.stringify).join(',')+')',c));
+console.log('9 fixed checks + sample assertions + 6 invalid cases passed');console.log(a.map(({anchor,gaps,totals,total})=>({anchor,gaps,totals,total})));
