@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LevainSplit | 元種の取り分け設計</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f2e9;color:#303a2d;font:16px/1.6 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:24px 16px 50px}header{border-bottom:2px solid #ac9d7b;margin-bottom:18px}small{color:#68665d}h1{font-size:clamp(28px,5vw,48px);margin:0}h2{font-size:20px;margin:0 0 10px}section{background:#fffdf8;border:1px solid #ddd5c3;border-radius:15px;padding:18px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}label{display:block;font-size:14px;font-weight:600}input,textarea,button{font:inherit}input,textarea{width:100%;background:white;border:1px solid #a49f90;border-radius:7px;padding:9px;color:inherit}textarea{min-height:118px;font-family:monospace}button{background:#3b6046;color:white;border:0;border-radius:8px;padding:10px 15px;cursor:pointer;margin:6px 6px 0 0}button.alt{background:#e8e2d3;color:#303a2d}button:disabled{opacity:.45;cursor:default}output{display:block;white-space:pre-wrap;color:#8c3e24}.metric{background:#eeeadd;padding:12px;border-radius:9px}.metric b{display:block;font-size:25px}.bar{height:18px;display:flex;border-radius:6px;overflow:hidden;background:#e7e3da;margin:12px 0}.bar span{min-width:0}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}td,th{padding:9px;text-align:right;border-bottom:1px solid #e3ded3}td:first-child,th:first-child{text-align:left}p{margin:8px 0}.note{font-size:13px;color:#68665d}@media(max-width:480px){main{padding:15px 10px}section{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media print{button,textarea,input{display:none}body{background:white}section{break-inside:avoid}}
+</style><main><header><small>BAKER'S WORKBENCH / 01</small><h1>LevainSplit</h1><p>1つの元種から、硬さの違う複数の発酵種へ。次回分を守り、1g刻みで取り分ける。</p></header>
+<section><h2>01　元種の在庫</h2><div class="grid"><label>元種の重量 (g)<input id="stock" type="number" min="1" max="2000" value="90"></label><label>元種の加水率 (%)<input id="hydr" type="number" min="20" max="200" value="100"></label><label>残す最低重量 (g)<input id="reserve" type="number" min="0" max="2000" value="20"></label><label>加水率の許容差 (pt)<input id="tol" type="number" min="0" max="10" step="0.1" value="0.5"></label></div></section>
+<section><h2>02　仕込みごとの条件</h2><label for="orders">1行につき 完成重量g, 目標加水率%, 元種最少g, 元種最大g</label><textarea id="orders" spellcheck="false">200,60,15,40
+300,100,20,45
+180,125,10,30</textarea><p class="note">最大8件、完成重量10〜2000g、元種1〜200g。加水率20〜200%。元種範囲はレシピ・経験に基づき指定。行番号を仕込みIDとします。</p><button id="run">配分を計算</button><button id="reset" class="alt">サンプルに戻す</button><button id="short" class="alt">不足例</button><output id="error" role="status"></output></section>
+<section id="result" hidden aria-live="polite"><h2>03　仕込み計画</h2><div id="summary" class="grid"></div><div id="bar" class="bar" aria-hidden="true"></div><p id="message"></p><div class="scroll"><table><thead><tr><th>仕込み</th><th>元種 g</th><th>追加粉 g</th><th>追加水 g</th><th>加水率 %</th><th>完成 g</th></tr></thead><tbody id="rows"></tbody></table></div><button id="save" disabled>JSON保存</button><p class="note">緑＝使用する元種、金＝保護する元種、灰＝追加の未使用元種。加水率は元種内の粉と水を含む。目標差の合計は同一使用量の候補間の比較にのみ使用。</p></section><footer class="note">重量計算専用。粉と水だけの均一な元種、損失なしを仮定。成熟・発酵速度・衛生・食品安全は判定しません。入力は端末内で処理し、送信・永続保存しません。</footer></main>
+<script>
+'use strict';
+function parse(stock,hydr,reserve,tol,raw){
+ const num=(v,l,h,int=true)=>{if(String(v).trim()===''||!Number.isFinite(Number(v))||Number(v)<l||Number(v)>h||(int&&!Number.isInteger(Number(v))))throw Error('数値の範囲・形式を確認してください。');return Number(v)};
+ const s=num(stock,1,2000),r=num(reserve,0,s),h=num(hydr,20,200,false),t=num(tol,0,10,false),lines=raw.trim().split(/\r?\n/);
+ if(lines.length>8)throw Error('仕込みは最大8件です。');
+ const orders=lines.map((line,i)=>{let a=line.split(',');if(a.length!==4)throw Error('仕込み '+(i+1)+'：4項目必要です。');let mass=num(a[0],10,2000),target=num(a[1],20,200,false),min=num(a[2],1,Math.min(200,mass)),max=num(a[3],min,Math.min(200,mass));return {mass,target,min,max}});
+ return {stock:s,hydr:h,reserve:r,tol:t,orders};
+}
+function candidates(o,h,t){
+ const out=[];for(let seed=o.min;seed<=o.max;seed++){
+  const sf=seed/(1+h/100),sw=seed-sf,left=o.mass-seed,ideal=o.mass*o.target/(100+o.target)-sw;
+  let best=null;for(let water of new Set([Math.floor(ideal),Math.ceil(ideal)].map(v=>Math.max(0,Math.min(left,v))))){
+   const flour=left-water,actual=100*(sw+water)/(sf+flour),err=Math.abs(actual-o.target);
+   if(err<=t+1e-9&&(!best||err<best.err-1e-12))best={seed,flour,water,actual,err,mass:o.mass};
+  }if(best)out.push(best);
+ }return out;
+}
+function solve(p){
+ const lists=p.orders.map(o=>candidates(o,p.hydr,p.tol)),bad=lists.flatMap((a,i)=>a.length?[]:[i+1]),available=p.stock-p.reserve;
+ if(bad.length)return {status:'impossible',bad,available};
+ const minimum=lists.reduce((s,a)=>s+a[0].seed,0);
+ if(minimum>available)return {status:'shortage',minimum,deficit:minimum-available,available};
+ let states=new Map([[0,{cost:0,rows:[]}]]);
+ for(const list of lists){const next=new Map();for(const [used,v] of states)for(const c of list){const k=used+c.seed;if(k>available)continue;const cost=v.cost+c.err;if(!next.has(k)||cost<next.get(k).cost-1e-12)next.set(k,{cost,rows:[...v.rows,c]});}states=next;}
+ const used=Math.max(...states.keys()),best=states.get(used);return {status:'ok',available,minimum,used,unused:available-used,...best};
+}
+if(typeof module!=='undefined')module.exports={parse,candidates,solve};
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id),fields=['stock','hydr','reserve','tol','orders'],defaults=fields.map(k=>$(k).value);let data=null;
+ function clear(){data=null;$('result').hidden=true;$('save').disabled=true;$('error').textContent='';}
+ function render(){clear();try{const p=parse(...fields.map(k=>$(k).value)),r=solve(p);$('result').hidden=false;$('rows').replaceChildren();$('bar').replaceChildren();$('summary').replaceChildren();const metrics=r.status==='ok'?[['使用元種',r.used],['保護元種',p.reserve],['追加未使用',r.unused]]:r.status==='shortage'?[['使用可能',r.available],['最低必要',r.minimum],['不足',r.deficit]]:[['使用可能',r.available]];for(const [label,v] of metrics){const d=document.createElement('div'),b=document.createElement('b');d.className='metric';d.textContent=label;b.textContent=v+' g';d.append(b);$('summary').append(d);}
+ $('message').textContent=r.status==='ok'?'成立：許容差内で全仕込みを作れます。':r.status==='shortage'?'不足：全仕込みには元種があと '+r.deficit+' g 必要です。':'計量条件が成立しない仕込み：'+r.bad.join('、')+'。重量・許容差・元種範囲を見直してください。';
+ if(r.status!=='ok')return;for(const [v,color] of [[r.used,'#547a53'],[p.reserve,'#b89a53'],[r.unused,'#d6d3c9']]){const d=document.createElement('span');d.style.width=100*v/p.stock+'%';d.style.background=color;$('bar').append(d);}r.rows.forEach((c,i)=>{const tr=document.createElement('tr');for(const v of [i+1,c.seed,c.flour,c.water,c.actual.toFixed(3),c.mass]){const td=document.createElement('td');td.textContent=v;tr.append(td);}$('rows').append(tr);});data={input:p,result:r};$('save').disabled=false;
+ }catch(e){clear();$('error').textContent=e.message;}}
+ fields.forEach(k=>$(k).addEventListener('input',clear));$('run').onclick=render;$('reset').onclick=()=>{fields.forEach((k,i)=>$(k).value=defaults[i]);render()};$('short').onclick=()=>{fields.forEach((k,i)=>$(k).value=defaults[i]);$('stock').value=50;render()};$('save').onclick=()=>{if(!data)return;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='levainsplit-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};render();
+}
+</script></html>
