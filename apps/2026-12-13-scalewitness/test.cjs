@@ -1,0 +1,6 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],ctx);
+const {parse,audit,ranges,check}=ctx;let seed=91;const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);let count=0;
+for(let i=0;i<500;i++){const rows=Array.from({length:1+Math.floor(rand()*6)},()=>({axis:rand()<.5?'X':'Y',t:100,m:90+rand()*20,u:rand(),e:rand()*3}));const r=ranges(rows);for(let p=50;p<=150;p+=.25){const states=rows.map(x=>check(x,p).state),inside=a=>!!a&&p>=a[0]&&p<=a[1];assert.equal(inside(r.guaranteed),states.every(x=>x==='guaranteed'));assert.equal(inside(r.possible),states.every(x=>x!=='fail'));count++}}
+for(const s of ['', 'Z,100,100,0,1','X,100,0,0,1','X,100,100,100,1','X,100,100,0,100','X,100,100,NaN,1','X,100,,0,1','X,1,1,0,0\n'.repeat(201)])assert.throws(()=>parse(s));
+assert.equal(audit(parse('X,100,98,0.1,0.4\nY,100,101,0.1,0.4')).all.possible,null);assert.equal(audit(parse('X,100,100,1,0')).all.guaranteed,null);assert.equal(audit(parse('X,100,100,0,0')).all.guaranteed[0],100);assert.equal(audit(parse('X,100,100,0,0')).Y,null);console.log(`${count} grid memberships checked against endpoint evaluation; 8 invalid inputs; 4 boundary cases OK`);
