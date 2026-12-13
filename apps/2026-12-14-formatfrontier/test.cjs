@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],ctx);
+const {parse,audit}=ctx;
+let seed=19;const rnd=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%n);
+const gen=()=>Array.from({length:rnd(9)},(_,i)=>{let x=rnd(21)-10,y=rnd(21)-10;return ['r'+i,Math.min(x,y),Math.max(x,y),['-','#ff0000','#00ff00'][rnd(3)],['-','0','1'][rnd(3)],rnd(2)].join('|');}).join('\n');
+function oracle(rs,x){const matching=rs.filter(r=>r.lo<=x&&x<=r.hi),j=matching.findIndex(r=>r.stop),active=j<0?matching:matching.slice(0,j+1),f=active.find(r=>r.fill!=='-'),b=active.find(r=>r.bold!=='-');return {fill:f?.fill??'-',bold:b?.bold==='1',f:f?.id??null,b:b?.id??null,stop:j<0?null:matching[j].id};}
+for(let t=0;t<600;t++){const a=parse(gen()),b=parse(gen()),r=audit(a,b,-10,10);let diff=0,origin=0,first=null;for(let x=-10;x<=10;x++){const A=oracle(a,x),B=oracle(b,x),s=r.segments.find(s=>s.lo<=x&&x<=s.hi);assert.equal(JSON.stringify(s.A),JSON.stringify(A));assert.equal(JSON.stringify(s.B),JSON.stringify(B));if(A.fill!==B.fill||A.bold!==B.bold){diff++;first??=x;}if(A.f!==B.f||A.b!==B.b||A.stop!==B.stop)origin++;}assert.equal(r.changed,diff);assert.equal(r.originChanged,origin);assert.equal(r.first,first);for(const [i,rs] of [a,b].entries())for(const [j,q] of rs.entries()){let match=0,blocked=0,contribute=0,stop=0;for(let x=-10;x<=10;x++){if(x<q.lo||x>q.hi)continue;match++;const z=oracle(rs,x);if(rs.slice(0,j).some(k=>k.id===z.stop))blocked++;if(z.f===q.id||z.b===q.id)contribute++;if(z.stop===q.id)stop++;}assert.equal(JSON.stringify(r.stats[i][j]),JSON.stringify({id:q.id,match,blocked,contribute,stop}));}}
+for(const s of ['x|2|1|-|-|0','x|0|1|red|-|0','x|0|1|-|2|0','x|0|1|-|-|2','x|0|1|-|-|0\nx|0|1|-|-|0','x|0.1|1|-|-|0','x|0|1|-|-|0|extra','x|0|1000000001|-|-|0'])assert.throws(()=>parse(s));
+assert.throws(()=>audit([],[],2,1));assert.throws(()=>audit([],[],'',1));
+const wide=audit(parse('a|*|*|#ffffff|-|1'),[],-1e9,1e9);assert.equal(wide.changed,2000000001);assert.equal(wide.segments.length,1);
+console.log('600 random comparisons / 12,600 value pairs and per-rule counts; 10 invalid inputs; large-domain boundary: PASS');
