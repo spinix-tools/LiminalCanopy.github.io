@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>HangReuse | 既存フック再利用プランナー</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f1ea;color:#203b36;font:16px/1.6 system-ui,sans-serif}main{max-width:1020px;margin:auto;padding:24px 16px 48px}header{border-bottom:2px solid #284f45;padding-bottom:20px;margin-bottom:20px}h1{font-size:clamp(32px,6vw,54px);line-height:1.05;margin:8px 0}h2{font-size:20px;margin:0 0 12px}.tag{font-size:12px;letter-spacing:.16em;font-weight:700;color:#526f62}.panel{background:#fffdf7;border:1px solid #d2d8ca;border-radius:14px;padding:18px;margin:0 0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px}label{display:block;font-weight:600}input,textarea,button{font:inherit}input,textarea{width:100%;border:1px solid #9ba99d;border-radius:7px;padding:9px;background:#fff;color:#203b36}textarea{min-height:96px;resize:vertical}button{border:0;border-radius:7px;background:#285d4e;color:white;padding:10px 16px;cursor:pointer;font-weight:650}button.secondary{background:#e5e9dd;color:#284f45}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #a66c29;outline-offset:2px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.small{font-size:13px;color:#52665c}.stat{background:#edf0e7;padding:12px;border-radius:9px}.stat strong{display:block;font-size:29px;line-height:1.2}svg{width:100%;height:auto;display:block}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 5px;border-bottom:1px solid #d9dfd3}th{font-size:12px}.scroll{overflow:auto}#status{font-weight:700;color:#824b26}footer{font-size:13px;color:#52665c} @media print{#editor,.actions,footer{display:none}body{background:white}.panel{break-inside:avoid}}
+</style><main><header><div class="tag">DISPLAY DESIGN / 01</div><h1>HangReuse</h1><b>既存フックを活かす、作品の掛け替え計画。</b><p>作品の順序と最小間隔を守り、新しく必要な取付位置を最少にします。すべての寸法は mm。</p></header>
+<section class="panel" id="editor"><h2>01 / 設置条件</h2><div class="grid"><label>壁の幅<input id="wall" type="number" min="1" max="20000" step="1" value="2400"></label><label>左右の最小余白<input id="margin" type="number" min="0" step="1" value="100"></label><label>作品の最小間隔<input id="gap" type="number" min="0" step="1" value="120"></label></div><p><label for="frames">作品（左から順に、幅,左端からフックまで）</label><textarea id="frames" spellcheck="false">450,225
+600,300
+400,200</textarea><span class="small">1行1作品、最大30件。フックは1作品につき1箇所、幅の内側に厳密に置きます。</span></p><p><label for="holes">既存の使用可能なフックの横位置（壁の左端から）</label><textarea id="holes" spellcheck="false">350,900,1900</textarea><span class="small">カンマまたは改行区切り。空欄も可。同じ高さの、使用可能と確認済みのフックだけを入力。</span></p><div class="actions"><button id="run">配置を計算</button><button class="secondary" id="reset">サンプルに戻す</button></div><p id="status" role="status" aria-live="polite"></p></section>
+<section id="output" class="panel" hidden><h2>02 / 配置比較</h2><div class="grid" id="stats"></div><p class="small">上：余白均等の基準配置　下：再利用優先案。緑＝既存を使用、橙＝新しい位置、灰＝既存位置。図は横方向のみ正確。</p><svg id="diagram" viewBox="0 0 800 210" role="img" aria-label="基準配置と再利用優先配置の比較"></svg><h2>03 / 位置一覧</h2><div class="scroll"><table><thead><tr><th>作品</th><th>左端</th><th>右端</th><th>フック位置</th><th>区分</th><th>前との間隔</th></tr></thead><tbody id="rows"></tbody></table></div><p class="small" id="detail"></p><div class="actions"><button id="save">CSV保存</button><button class="secondary" id="print">印刷</button></div></section>
+<footer>これは横方向の幾何計画です。荷重、壁材、固定具の劣化、縦位置、配線、賃貸契約、施工安全は判定しません。既存の穴や固定具が安全に使えるとは限りません。入力は端末内で処理されます。</footer></main>
+<script id="core">
+function solve(W,M,G,frames,holes){
+ const int=(x,a,b)=>Number.isInteger(x)&&x>=a&&x<=b;
+ if(!int(W,1,20000)||!int(M,0,W)||!int(G,0,W)||!Array.isArray(frames)||!frames.length||frames.length>30||frames.some(f=>!Array.isArray(f)||f.length!==2||!int(f[0],2,W)||!int(f[1],1,f[0]-1))||!Array.isArray(holes)||holes.length>1000||holes.some(h=>!int(h,0,W)))throw Error('寸法・件数・フック位置を確認してください。整数 mm のみ対応。');
+ const n=frames.length, H=new Set(holes), K=n+1, extra=W-2*M-G*(n-1)-frames.reduce((s,f)=>s+f[0],0);
+ if(extra<0)return null;
+ let before=0;const targets=frames.map((f,i)=>{const t=K*(M+before+i*G)+extra*(i+1);before+=f[0];return t});
+ const baseline=targets.map(t=>Math.round(t/K));
+ const better=(a,b,c,d)=>a>c||(a===c&&b<d);
+ let prevR,prevD;const parents=[];
+ for(let i=0;i<n;i++){
+  const [w,o]=frames[i],r=new Int16Array(W+1).fill(-1),d=new Float64Array(W+1).fill(Infinity),p=new Int32Array(W+1).fill(-1);let best=-1;
+  for(let x=M;x<=W-M-w;x++){
+   if(i){const lim=x-frames[i-1][0]-G;if(lim>=0&&prevR[lim]>=0&&(best<0||better(prevR[lim],prevD[lim],prevR[best],prevD[best])))best=lim;
+    if(x===M&&lim>=0){for(let j=0;j<lim;j++)if(prevR[j]>=0&&(best<0||better(prevR[j],prevD[j],prevR[best],prevD[best])))best=j;}
+    if(best<0)continue;
+   }
+   r[x]=(i?prevR[best]:0)+Number(H.has(x+o));d[x]=(i?prevD[best]:0)+Math.abs(K*x-targets[i]);p[x]=best;
+  }
+  parents.push(p);prevR=r;prevD=d;
+ }
+ let best=-1;for(let x=0;x<=W;x++)if(prevR[x]>=0&&(best<0||better(prevR[x],prevD[x],prevR[best],prevD[best])))best=x;
+ if(best<0)return null;
+ const reuse=prevR[best],cost=prevD[best],positions=[];for(let i=n-1;i>=0;i--){positions[i]=best;best=parents[i][best]}
+ const describe=xs=>xs.map((x,i)=>({left:x,right:x+frames[i][0],hook:x+frames[i][1],reuse:H.has(x+frames[i][1]),gap:i?x-xs[i-1]-frames[i-1][0]:x}));
+ return {reuse,cost,scale:K,rows:describe(positions),baseline:describe(baseline)};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);let last=null;
+const readInt=s=>{if(!/^\d+$/.test(s.trim()))throw Error('空欄または整数以外の入力があります。');return Number(s.trim())};
+function invalidate(){last=null;$('output').hidden=true;$('status').textContent='条件が変更されました。再計算してください。'}
+function run(){last=null;$('output').hidden=true;try{
+ const W=readInt($('wall').value),M=readInt($('margin').value),G=readInt($('gap').value),frames=$('frames').value.trim().split(/\n/).map(l=>l.split(/[,，]/).map(readInt)),raw=$('holes').value.trim(),holes=raw?raw.split(/[,，\n]+/).map(readInt):[];
+ const a=solve(W,M,G,frames,holes);if(!a){$('status').textContent='配置不能：作品幅・余白・間隔を縮めてください。';return;}
+ last=a;$('status').textContent='計算完了。指定条件で新しい取付位置の数は最少です。';$('output').hidden=false;
+ const base=a.baseline.filter(r=>r.reuse).length,n=frames.length;
+ $('stats').innerHTML=`<div class="stat">基準の新規位置<strong>${n-base}</strong></div><div class="stat">最少の新規位置<strong>${n-a.reuse}</strong></div><div class="stat">既存を再利用<strong>${a.reuse}/${n}</strong></div>`;
+ const px=x=>30+x/W*740;let svg='';[a.baseline,a.rows].forEach((rs,k)=>{const y=25+k*100;svg+=`<rect x="30" y="${y}" width="740" height="65" rx="4" fill="#eae8df"/><line x1="${px(M)}" x2="${px(M)}" y1="${y}" y2="${y+65}" stroke="#aaa" stroke-dasharray="3 3"/><line x1="${px(W-M)}" x2="${px(W-M)}" y1="${y}" y2="${y+65}" stroke="#aaa" stroke-dasharray="3 3"/>`;rs.forEach((r,i)=>{svg+=`<rect x="${px(r.left)}" y="${y+8}" width="${(r.right-r.left)/W*740}" height="47" rx="2" fill="#fffdf7" stroke="#6d8174"/><text x="${(px(r.left)+px(r.right))/2}" y="${y+40}" text-anchor="middle" font-size="13" fill="#203b36">${i+1}</text>`});holes.forEach(h=>svg+=`<circle cx="${px(h)}" cy="${y+15}" r="4" fill="#8e938c"/>`);rs.forEach(r=>svg+=`<circle cx="${px(r.hook)}" cy="${y+15}" r="5" fill="${r.reuse?'#287b64':'#bd762f'}"/>`);});$('diagram').innerHTML=svg;
+ $('rows').innerHTML=a.rows.map((r,i)=>`<tr><td>${i+1}</td><td>${r.left}</td><td>${r.right}</td><td>${r.hook}</td><td>${r.reuse?'再利用':'新規'}</td><td>${r.gap}</td></tr>`).join('');$('detail').textContent=`右余白 ${W-a.rows.at(-1).right} mm。均等基準（丸め前）からの左端の絶対偏差合計 ${(a.cost/a.scale).toFixed(2)} mm。`;
+ }catch(e){$('status').textContent=e.message;}}
+for(const id of ['wall','margin','gap','frames','holes'])$(id).addEventListener('input',invalidate);
+$('run').onclick=run;$('reset').onclick=()=>{['2400','100','120','450,225\n600,300\n400,200','350,900,1900'].forEach((v,i)=>$(['wall','margin','gap','frames','holes'][i]).value=v);run()};
+$('save').onclick=()=>{if(!last)return;const csv='frame,left_mm,right_mm,hook_mm,reuse,preceding_gap_mm\n'+last.rows.map((r,i)=>[i+1,r.left,r.right,r.hook,r.reuse,r.gap].join(',')).join('\n')+'\n';const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='hangreuse.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('print').onclick=()=>window.print();run();
+</script></html>
