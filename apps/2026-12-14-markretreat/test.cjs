@@ -1,0 +1,8 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync(__dirname+'/index.html','utf8').split('<script>')[1].split('let r=[]')[0];
+const ctx=vm.createContext({});vm.runInContext(source,ctx);const {patterns,analyze,clues}=ctx;
+const runs=(mask,n)=>{const a=[];let k=0;for(let i=0;i<n;i++){if(mask&(1<<i))k++;else if(k){a.push(k);k=0}}if(k)a.push(k);return a.join(',')};let seed=987;const rand=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return (seed>>>8)%n};
+let cases=0;for(let n=2;n<=10;n++){const groups=new Map();for(let p=0;p<1<<n;p++){const k=runs(p,n);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(p)}for(const [k,ps] of groups){const a=k?k.split(',').map(Number):[];const got=Array.from(patterns(n,a)).sort((x,y)=>x-y);assert.deepEqual(got,ps);for(let t=0;t<4;t++){const m=Array.from({length:n},()=>rand(3));const costs=ps.map(p=>m.flatMap((v,i)=>v&&v!==((p>>i&1)?1:2)?[i]:[]));const min=Math.min(...costs.map(x=>x.length)),opt=costs.filter(x=>x.length===min);const want=[...new Set(opt.map(x=>x.reduce((s,i)=>s+2**i,0)))].sort((x,y)=>x-y);const d=analyze(got,m);assert.equal(d.min,min);assert.equal(d.ways,opt.length);assert.deepEqual(Array.from(d.options),want);assert.equal(d.must,want.reduce((x,y)=>x&y));assert.equal(d.maybe,want.reduce((x,y)=>x|y));cases++}}}
+for(const s of ['','1','0\n-1','0\n0 1','0\n21','0\n1.5','0\n\n1','0\n1e1'])assert.throws(()=>clues(s));
+assert.equal(patterns(20,[20]).length,1);assert.equal(patterns(20,[1,1,1,1,1,1]).length,5005);assert.equal(patterns(20,[10,10]).length,0);assert.equal(analyze(patterns(20,[20]),Array(20).fill(2)).min,20);
+console.log(`PASS: ${cases} independent brute-force comparisons; 8 invalid clues; 4 boundary assertions`);
