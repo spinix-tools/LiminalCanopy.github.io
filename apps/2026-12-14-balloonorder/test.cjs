@@ -1,0 +1,9 @@
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const {parseRows,order,analyze,sample}=new Function(fs.readFileSync(__dirname+'/index.html','utf8').split('<script id="core">')[1].split('</script>')[0]+';return {parseRows,order,analyze,sample}')();
+const b=parseRows(sample);assert.deepEqual(order(b,0,'rtl'),[2,1,3,4]);assert.deepEqual(order(b,20,'rtl'),[1,2,3,4]);const a=analyze(b,20,'rtl');assert.equal(a.variants.length,2);assert.equal(a.exact.length,11);assert.equal(a.pairs.filter(p=>p.status==='sensitive').length,1);
+for(const text of ['', '0,0,3,9','99,1,5,5','1.5,1,5,5','-1,0,5,5','0,0,4,4\n'.repeat(13),'0,0,4,4,8'])assert.throws(()=>parseRows(text));
+for(const [m,d] of [[-1,'rtl'],[51,'rtl'],[2.5,'rtl'],[5,'x']])assert.throws(()=>analyze(b,m,d));
+let seed=12345;const rand=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%n);let checks=0;
+function reference(boxes,t,dir){let left=boxes.slice(),out=[];while(left.length){const y=Math.min(...left.map(b=>b.y+b.h/2));let row=left.filter(b=>b.y+b.h/2<=y+t);while(row.length){let best=row[0];for(const b of row){const x=b.x+b.w/2,bx=best.x+best.w/2,y=b.y+b.h/2,by=best.y+best.h/2;if((dir==='rtl'?x>bx:x<bx)||x===bx&&(y<by||y===by&&b.id<best.id))best=b;}out.push(best.id);row=row.filter(b=>b.id!==best.id);left=left.filter(b=>b.id!==best.id);}}return out;}
+for(let k=0;k<250;k++){const boxes=Array.from({length:1+rand(12)},(_,i)=>({id:i+1,x:rand(81),y:rand(81),w:4+rand(17),h:4+rand(17)}));for(const dir of ['rtl','ltr']){const report=analyze(boxes,50,dir);for(let t=0;t<=50;t++){const expected=reference(boxes,t,dir),actual=order(boxes,t,dir);assert.deepEqual(actual,expected);assert.deepEqual(report.variants.find(v=>v.thresholds.includes(t)).order,expected);for(const p of report.pairs)assert.equal(p.forward.includes(t),expected.indexOf(p.i)<expected.indexOf(p.j));checks++;}}}
+console.log('PASS: 5 fixed assertions, 11 invalid cases, '+checks+' independent order/variant/pair cases');
