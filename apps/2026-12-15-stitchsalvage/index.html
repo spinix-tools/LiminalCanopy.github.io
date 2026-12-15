@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>StitchSalvage | 製本穴の再配置</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3efe6;color:#24382f;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px}header{border-bottom:1px solid #b9c3b4;margin-bottom:22px}h1{font-size:clamp(30px,6vw,48px);line-height:1.1;margin:12px 0}h2{font-size:20px;margin:0 0 12px}.eyebrow{font-size:12px;letter-spacing:.18em;color:#496a58;font-weight:bold}.layout{display:grid;grid-template-columns: minmax(0,1fr) minmax(0,1.35fr);gap:16px}section{background:#fffdf7;border:1px solid #d1d6ca;border-radius:14px;padding:18px;min-width:0}.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{display:block;font-size:13px;font-weight:650}input,textarea,button{font:inherit}input,textarea{display:block;width:100%;border:1px solid #9daea0;border-radius:7px;background:white;padding:8px;color:#24382f}textarea{min-height:120px;resize:vertical}button{border:1px solid #34634d;background:#34634d;color:white;border-radius:8px;padding:9px 15px;cursor:pointer}button.secondary{background:transparent;color:#34634d}button:disabled{opacity:.4;cursor:default}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}small,.muted{color:#53675a;font-size:13px}#status{font-weight:bold;white-space:pre-wrap}#status.bad{color:#9c432a}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.metric{background:#e7eee3;border-radius:8px;padding:10px}.metric strong{display:block;font-size:27px}svg{width:100%;height:auto;display:block}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:6px;border-bottom:1px solid #ddd;text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}.new{color:#a04427;font-weight:bold}.reuse{color:#23674b}footer{font-size:13px;margin-top:20px;color:#53675a}@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}section{padding:14px}}
+</style>
+<main><header><div class="eyebrow">BOOKBINDING / REPAIR PLANNER</div><h1>StitchSalvage</h1><p>穴を開けた折丁を捨てる前に。既存穴を再利用できる共通のかがり位置を探す。</p></header><div class="layout"><section><h2>01 / 計測条件</h2><div class="fields">
+<label>背の長さ (mm)<input id="height" type="number" value="210" min="10" max="500"></label><label>端の余白 (mm)<input id="margin" type="number" value="15" min="0"></label><label>目標穴数<input id="count" type="number" value="4" min="2" max="20"></label><label>目標穴間隔の下限 (mm)<input id="gap" type="number" value="35" min="1"></label><label>再利用の許容ずれ (mm)<input id="tol" type="number" value="1" min="0" max="10"></label><label>新穴と既存穴の最小距離 (mm)<input id="clearance" type="number" value="5" min="1"></label></div><p><label>既存穴の位置 (mm)：1行＝1折丁<textarea id="holes" spellcheck="false">15,75,137,195
+16,76,138,195
+15,74,130,194</textarea></label><small>同じ天（上端）から計測した整数をカンマ区切りで入力。穴がない折丁は「-」。最大24折丁、各32穴。</small></p><div class="actions"><button id="run">配置を計算</button><button id="reset" class="secondary">サンプルに戻す</button></div><p class="muted">1mm格子上で、新穴の総数を最小化。同数なら等間隔の基準位置からの総ずれを最小化します。</p></section><section><h2>02 / 共通位置と折丁別の作業</h2><div id="status" role="status" aria-live="polite"></div><div id="result"></div><div class="actions"><button id="save" class="secondary" disabled>CSV保存</button></div></section></div><footer>測定値だけを扱う幾何モデルです。紙の強度、穴径、綴じ方、糸の張力は判定しません。既存穴の実際の間隔と紙の状態を別途確認してください。データは送信・保存されません（CSVは端末に保存）。</footer></main>
+<script id="core">
+function solve(o){
+ const {height:h,margin:m,count:k,gap:g,tol:t,clearance:c,holes}=o;
+ if(![h,m,k,g,t,c].every(Number.isInteger)||h<10||h>500||m<0||m*2>=h||k<2||k>20||t<0||t>10||c<1||g<1||g<=2*t||g<c||g>h||c>h)throw Error('整数の範囲を確認してください。穴間隔は許容ずれの2倍より大きく、かつ新穴の最小距離以上にしてください。');
+ if(!Array.isArray(holes)||holes.length<1||holes.length>24||holes.some(row=>!Array.isArray(row)||row.length>32||new Set(row).size!==row.length||row.some(x=>!Number.isInteger(x)||x<0||x>h)))throw Error('折丁数、穴の重複、位置の範囲を確認してください。');
+ const candidates=[];
+ for(let x=m;x<=h-m;x++){
+  const actions=[];let cost=0,ok=true;
+  for(const row of holes){let nearest=null;for(const p of row)if(nearest===null||Math.abs(p-x)<Math.abs(nearest-x)||(Math.abs(p-x)===Math.abs(nearest-x)&&p<nearest))nearest=p;
+   const d=nearest===null?Infinity:Math.abs(nearest-x);
+   if(d<=t)actions.push({kind:'reuse',actual:nearest});else if(d<c){ok=false;break}else{actions.push({kind:'new',actual:x});cost++}
+  }if(ok)candidates.push({x,cost,actions});
+ }
+ const better=(a,b)=>a&&(!b||a.cost<b.cost||(a.cost===b.cost&&a.dev<b.dev));
+ let prev=[];
+ for(let j=0;j<k;j++){let next=[],best=null,p=0;for(let i=0;i<candidates.length;i++){const a=candidates[i];if(j>0){while(p<i&&candidates[p].x<=a.x-g){if(better(prev[p],best))best=prev[p];p++}if(!best){next[i]=null;continue}}
+  const dev=Math.abs((k-1)*(a.x-m)-j*(h-2*m));next[i]={cost:(best?.cost??0)+a.cost,dev:(best?.dev??0)+dev,path:[...(best?.path??[]),a]};
+ }prev=next}
+ let best=null;for(const a of prev)if(better(a,best))best=a;
+ return best?{newHoles:best.cost,reused:k*holes.length-best.cost,deviation:best.dev/(k-1),stations:best.path}:null;
+}
+function parseRows(s){return s.trim().split(/\r?\n/).map(line=>{if(line.trim()==='-')return [];return line.split(',').map(v=>{if(!/^\d+$/.test(v.trim()))throw Error('穴位置は整数のカンマ区切り、空の折丁は - としてください。');return Number(v)})})}
+function csv(r){return ['station_mm,signature,action,actual_mm',...r.stations.flatMap(s=>s.actions.map((a,i)=>[s.x,i+1,a.kind,a.actual].join(',')))].join('\n')+'\n'}
+</script>
+<script>
+const $=id=>document.getElementById(id);const ids=['height','margin','count','gap','tol','clearance'];const defaults=ids.map(id=>$(id).value);const sample=$('holes').value;let current=null;
+function invalidate(){current=null;$('save').disabled=true;$('result').replaceChildren();$('status').className='';$('status').textContent='入力変更済み。再計算してください。'}
+function run(){invalidate();try{const o=Object.fromEntries(ids.map(id=>[id,$(id).value.trim()===''?NaN:Number($(id).value)]));o.holes=parseRows($('holes').value);const r=solve(o);if(!r){$('status').className='bad';$('status').textContent='指定条件を満たす共通位置がありません。余白・穴数・間隔などを確認してください。';return}current=r;$('save').disabled=false;$('status').textContent='共通位置：'+r.stations.map(s=>s.x).join(' / ')+' mm';const w=640, left=55, sx=x=>left+x/o.height*(w-left-20), y=i=>55+i*25, height=y(o.holes.length)+15;
+ const marks=o.holes.map((row,i)=>`<text x="4" y="${y(i)+4}" font-size="12">折${i+1}</text><line x1="${left}" x2="${w-20}" y1="${y(i)}" y2="${y(i)}" stroke="#c6cec2"/>`+row.map(p=>`<circle cx="${sx(p)}" cy="${y(i)}" r="4" fill="#a2ada1"/>`).join('')).join('');
+ const stations=r.stations.map(s=>`<line x1="${sx(s.x)}" x2="${sx(s.x)}" y1="28" y2="${height-15}" stroke="#34634d" stroke-dasharray="3 4" opacity=".55"/>`+s.actions.map((a,i)=>`<circle cx="${sx(a.actual)}" cy="${y(i)}" r="5" fill="${a.kind==='new'?'#bd5939':'#27714f'}"/>`).join('')).join('');
+ $('result').innerHTML=`<div class="metrics"><div class="metric">新穴<strong>${r.newHoles}</strong></div><div class="metric">再利用<strong>${r.reused}</strong></div></div><p class="muted">等間隔基準からの総ずれ：${r.deviation.toFixed(2)} mm</p><svg role="img" aria-label="折丁別の穴位置図" viewBox="0 0 ${w} ${height}"><text x="${left}" y="16" font-size="12">天 0</text><text x="${w-20}" y="16" text-anchor="end" font-size="12">地 ${o.height}mm</text>${marks}${stations}</svg><p class="muted">緑：再利用 ／ 茶：新穴 ／ 灰：未使用既存穴 ／ 破線：目標位置</p><div class="scroll"><table><thead><tr><th>折丁</th>${r.stations.map(s=>`<th>${s.x}mm</th>`).join('')}</tr></thead><tbody>${o.holes.map((_,i)=>`<tr><td>${i+1}</td>${r.stations.map(s=>{const a=s.actions[i];return `<td class="${a.kind}">${a.kind==='new'?'新':'再'} ${a.actual}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`;
+ }catch(e){$('status').className='bad';$('status').textContent=e.message}}
+ $('run').onclick=run;$('reset').onclick=()=>{ids.forEach((id,i)=>$(id).value=defaults[i]);$('holes').value=sample;run()};[...ids,'holes'].forEach(id=>$(id).addEventListener('input',invalidate));$('save').onclick=()=>{if(!current)return;const url=URL.createObjectURL(new Blob([csv(current)],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='stitchsalvage.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};run();
+</script></html>
