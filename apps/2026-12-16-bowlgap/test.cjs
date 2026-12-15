@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1]+'\nthis.api={legal,scores,solve,csv}',ctx);const {legal,scores,solve,csv}=ctx.api;
+const plain=x=>JSON.parse(JSON.stringify(x)),blank=Array(10).fill('');
+// Independent legal-frame oracle: enumerate all vectors of each allowed length.
+function valid(f,last){const [a,b,c]=f;if(f.length===1)return !last&&a===10;if(f.length===2)return a<10&&a+b<=(last?9:10);if(!last||f.length!==3)return false;if(a<10)return a+b===10;return b===10||b+c<=10}
+for(const last of [false,true]){const ref=[];for(let a=0;a<=10;a++){if(valid([a],last))ref.push([a]);for(let b=0;b<=10;b++){if(valid([a,b],last))ref.push([a,b]);for(let c=0;c<=10;c++)if(valid([a,b,c],last))ref.push([a,b,c])}}assert.deepEqual(plain(legal(last)).map(x=>x.join(' ')).sort(),ref.map(x=>x.join(' ')).sort())}
+assert.equal(legal(false).length,66);assert.equal(legal(true).length,241);
+// Independent forward oracle: each bonus is tracked as pending deliveries.
+function reference(game){const points=Array(10).fill(0),pending=[];for(let i=0;i<10;i++){for(const ball of game[i]){for(const p of pending)if(p.left>0){points[p.i]+=ball;p.left--}points[i]+=ball}if(i<9&&(game[i][0]===10||points[i]===10))pending.push({i,left:game[i][0]===10?2:1})}let t=0;return points.map(n=>t+=n)}
+let seed=90210;function rnd(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n}const pools=Array.from({length:10},(_,i)=>plain(legal(i===9)));
+for(let k=0;k<1000;k++){const g=pools.map(p=>p[rnd(p.length)]);assert.deepEqual(plain(scores(g)),reference(g))}
+for(let k=0;k<100;k++){const g=pools.map(p=>p[rnd(p.length)]),missing=rnd(10),raw=g.map(f=>f.join(' ')),known=blank.slice();raw[missing]='?';const actual=reference(g);// constrain a known cumulative and final score
+known.fill('');known[9]=String(actual[9]);const j=rnd(9);known[j]=String(actual[j]);const expected=pools[missing].filter(f=>{const copy=g.slice();copy[missing]=f;const s=reference(copy);return s[9]===actual[9]&&s[j]===actual[j]}).map(f=>f.join(' ')).sort();const r=solve(raw,known);assert.deepEqual(plain(r.possible[missing]).sort(),expected);assert.equal(r.matches.length,expected.length)}
+const perfect=Array(9).fill('10').concat('10 10 10');assert.equal(solve(perfect,blank).max,300);assert.equal(solve(Array(10).fill('0 0'),blank).max,0);assert.equal(solve(Array(9).fill('5 5').concat('5 5 5'),blank).max,150);
+const sample=['10','?','7 3','10','9 0','8 2','7 2','10','?','9 1 8'],known=blank.slice();known[1]='37';known[9]='157';const r=solve(sample,known);assert.equal(r.examined,4356);assert.equal(r.matches.length,100);assert.equal(r.min,157);assert.equal(csv(r).trim().split('\n').length,101);known[9]='0';assert.equal(solve(sample,known).matches.length,0);
+const bound=perfect.slice();bound[8]=bound[9]='?';assert.equal(solve(bound,blank).matches.length,15906);const bad=perfect.slice();bad[9]='10 7 4';assert.throws(()=>solve(bad,blank));bad[9]='?';bad[8]='?';bad[7]='?';assert.throws(()=>solve(bad,blank));assert.throws(()=>solve(perfect,['31',...blank.slice(1)]));console.log('PASS: 307 legal frames, 1000 scoring games, 100 inverse cases, sample, CSV, max 15906, boundaries');
