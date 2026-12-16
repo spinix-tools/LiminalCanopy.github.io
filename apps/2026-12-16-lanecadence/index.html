@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LaneCadence | スイム練習レーン編成</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf4f4;color:#16393f;font:16px/1.6 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:22px}header{padding:20px 0 12px}small{letter-spacing:.12em;color:#436c72}h1{font-size:clamp(30px,6vw,48px);line-height:1.1;margin:8px 0}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}.panel{background:white;border:1px solid #cbdcdd;border-radius:16px;padding:20px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:12px}label{display:block;font-weight:650;font-size:14px}input,textarea,button{font:inherit;border:1px solid #adc8ca;border-radius:8px;padding:10px;max-width:100%}input,textarea{width:100%;background:#f8fbfb;color:#16393f}textarea{resize:vertical;min-height:100px}button{cursor:pointer;background:#126b70;color:white;font-weight:650;margin:10px 6px 0 0}button.secondary{background:white;color:#126b70}button:disabled{opacity:.45;cursor:default}.muted{font-size:13px;color:#4d6c72}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:12px 0}.stat{background:#e6f2f1;padding:12px;border-radius:10px}.stat b{display:block;font-size:27px}.warn{color:#9c3f22;font-weight:650}.lane{padding:14px 0;border-top:1px solid #d4e1e2}.lane h3{margin:0 0 6px;font-size:18px}.track{height:14px;background:#e1e9e9;border-radius:7px;position:relative;margin:8px 0}.band{position:absolute;height:100%;border-radius:7px;background:#2c8584;min-width:2px}.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{background:#edf4f4;padding:3px 8px;border-radius:5px;font-size:13px}#result[hidden]{display:none}@media(max-width:480px){main{padding:12px}.panel{padding:14px}}
+</style></head><body><main><header><small>LANECADENCE / PRACTICE PLANNING LAB</small><h1>スイム練習レーン編成</h1><p>同じ距離の反復泳を、休息時間の希望範囲からグループ分け。</p></header>
+<section class="panel"><h2>01 / 条件入力</h2><label for="times">匿名の想定反復タイム（秒、1〜60人）</label><textarea id="times" spellcheck="false">45, 47, 49, 52, 54, 58, 60, 63, 66</textarea><p class="muted">数字をカンマ・空白・改行で区切ります。氏名・実測個人情報は不要。全員が同じ距離を泳ぐ仮定です。</p><div class="grid"><label>最低休息（秒）<input id="low" type="number" min="0" max="300" value="10"></label><label>最大休息（秒）<input id="high" type="number" min="0" max="300" value="20"></label><label>サークル刻み（秒）<input id="step" type="number" min="1" max="60" value="5"></label><label>1レーン人数上限<input id="cap" type="number" min="1" max="12" value="4"></label><label>利用可能レーン数<input id="available" type="number" min="1" max="60" value="3"></label></div><button id="run">編成を計算</button><button id="reset" class="secondary">サンプルに戻す</button><p id="status" role="status" aria-live="polite"></p></section>
+<section id="result" class="panel" hidden><h2>02 / 編成案</h2><div id="summary" class="stats"></div><p id="verdict"></p><p class="muted">各帯は設定した休息範囲内でのグループの最短〜最長休息。サークルは各グループの最小成立値。</p><div id="lanes"></div><button id="save" class="secondary">JSONを保存</button></section>
+<section class="panel muted"><h2>モデルと注意</h2><p>タイム順で隣接する人を同じグループにする方式。レーン数を最小化し、同数ならサークル秒の総和を最小化。休息＝サークル−想定タイム。全て整数秒です。</p><p>これは練習の時間割検討用で、安全な人数・出発間隔・追い越し・疲労・実際の泳力を判定しません。コーチ・施設の判断を優先してください。データは外部送信しません。</p></section></main>
+<script id="engine">
+function plan(times,low,high,step,cap,available){
+ const integer=(x,a,b)=>Number.isInteger(x)&&x>=a&&x<=b;
+ if(!Array.isArray(times)||times.length<1||times.length>60||!times.every(t=>integer(t,1,600))||!integer(low,0,300)||!integer(high,low,300)||!integer(step,1,60)||!integer(cap,1,12)||!integer(available,1,60))throw Error('入力範囲を確認してください。');
+ const a=times.map((t,i)=>({t,id:i+1})).sort((x,y)=>x.t-y.t||x.id-y.id),n=a.length;
+ const dp=Array(n+1).fill(null);dp[0]={count:0,total:0,groups:[]};
+ for(let j=1;j<=n;j++)for(let i=Math.max(0,j-cap);i<j;i++){
+  if(!dp[i])continue;
+  const interval=Math.ceil((a[j-1].t+low)/step)*step;
+  if(interval>a[i].t+high)continue;
+  const count=dp[i].count+1,total=dp[i].total+interval;
+  if(!dp[j]||count<dp[j].count||(count===dp[j].count&&total<dp[j].total)){
+   const members=a.slice(i,j).map(x=>({...x,rest:interval-x.t}));
+   dp[j]={count,total,groups:[...dp[i].groups,{interval,members}]};
+  }
+ }
+ return {times,low,high,step,cap,available,solution:dp[n],extra:dp[n]?Math.max(0,dp[n].count-available):null};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);let current=null;
+const defaults={times:'45, 47, 49, 52, 54, 58, 60, 63, 66',low:10,high:20,step:5,cap:4,available:3};
+function clear(){current=null;$('result').hidden=true;$('status').textContent='';}
+function el(tag,value,cls){const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e;}
+function calculate(){clear();try{
+ const raw=$('times').value.trim();if(!raw||raw.length>1000||!/^\d+(?:[,\s、]+\d+)*$/.test(raw))throw Error('整数秒を区切って入力してください。');
+ const val=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+ current=plan(raw.split(/[,\s、]+/).map(Number),...['low','high','step','cap','available'].map(val));
+ const s=current.solution;if(!s){$('status').textContent='成立する編成なし。休息範囲やサークル刻みを見直してください。';return;}
+ $('summary').replaceChildren();for(const [k,v] of [['必要レーン',s.count],['参加人数',current.times.length],['追加レーン',current.extra]]){const d=el('div',undefined,'stat');d.append(el('span',k),el('b',v));$('summary').append(d);}
+ $('verdict').textContent=current.extra?'利用可能数では不足（追加 '+current.extra+' レーン）。':'入力したレーン数で成立する編成案。';$('verdict').className=current.extra?'warn':'';
+ $('lanes').replaceChildren();s.groups.forEach((g,i)=>{const d=el('div',undefined,'lane');d.append(el('h3','Lane '+(i+1)+' / '+g.interval+'秒サークル'));
+ const rests=g.members.map(m=>m.rest),lo=Math.min(...rests),hi=Math.max(...rests),span=Math.max(1,current.high-current.low);d.append(el('p','休息 '+lo+'〜'+hi+' 秒 / '+g.members.length+'人'));
+ const track=el('div',undefined,'track'),band=el('div',undefined,'band');band.style.left=Math.min(99,100*(lo-current.low)/span)+'%';band.style.width=100*(hi-lo)/span+'%';track.append(band);d.append(track);
+ const chips=el('div',undefined,'chips');for(const m of g.members)chips.append(el('span','#'+m.id+'：'+m.t+'秒 → 休息'+m.rest+'秒','chip'));d.append(chips);$('lanes').append(d);});$('result').hidden=false;
+ }catch(e){$('status').textContent=e.message;}}
+for(const id of Object.keys(defaults))$(id).addEventListener('input',clear);
+$('run').addEventListener('click',calculate);$('reset').addEventListener('click',()=>{for(const [id,v] of Object.entries(defaults))$(id).value=v;calculate();});
+$('save').addEventListener('click',()=>{if(!current?.solution)return;const u=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:'application/json'}));const a=el('a');a.href=u;a.download='lanecadence-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);});calculate();
+</script></body></html>
