@@ -6,4 +6,5 @@ let seed=123456;function rand(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;r
 // Independent recursion without memoization or calls to next()/solve().
 function brute(a,n,s,m){if(s===50)return 1;if(m===3||!n)return 0;return Math.max(...a.map(row=>row.outcomes.reduce((v,o)=>{let t=s+o.k;return v+o.p*brute(a,n-1,t>50?25:t,o.k?0:m+1)},0)))}
 for(let i=0;i<300;i++){let a=Array.from({length:3},(_,j)=>{let p=(1+rand(99))/100;return {name:String(j),outcomes:[{k:0,p},{k:1+rand(12),p:1-p}]}}),h=1+rand(4),s=rand(50),m=rand(3),x=solve(a,h);assert.ok(Math.abs(x.V[h][s][m]-brute(a,h,s,m))<1e-12);assert.ok(x.V[h][s][m]>=0&&x.V[h][s][m]<=1+1e-12)}
+const tiny=solve(parseActions('A,0:99 5:1'),10);assert.ok(Math.abs(tiny.V[10][0][0]-1e-20)<1e-32);assert.deepEqual(tiny.best(10,0,0),['A']);
 const max=solve(Array.from({length:12},(_,i)=>({name:String(i),outcomes:[{k:0,p:.5},{k:i+1,p:.5}]})),12);assert.ok(max.V[12][0][0]>0);console.log('300 recursive reference cases, sample, 8 invalid inputs, transition and maximum boundary: PASS');
