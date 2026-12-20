@@ -1,0 +1,21 @@
+const {readFileSync}=require('node:fs');const assert=require('node:assert/strict');
+const src=readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1];const {analyze,locate}=new Function(src+';return {analyze,locate}')();
+const H=(r,c,b=null,q=null)=>({r,c,b,q});
+assert.equal(analyze(1,1,[H(1,1,1,1)]).use.size,0);
+assert.equal(analyze(8,12,[H(1,1,8,12)]).details[0].around.length,3);
+assert.equal(analyze(8,12,[H(3,1)]).details[0].around.length,5);
+assert.equal(analyze(8,12,[H(3,3)]).details[0].around.length,8);
+assert.equal(analyze(8,12,[H(3,3,6,10)]).verified,1);
+assert.equal(analyze(8,12,[H(3,3,5,null)]).conflicts,1);
+assert.equal(analyze(8,12,[H(3,3,6,null)]).details[0].state,'未確認');
+assert.throws(()=>analyze(8,12,[H(1,1),H(1,1)]));
+assert.throws(()=>analyze(8,12,[H(0,1)]));
+assert.throws(()=>analyze(8,12,[H(1,1,9)]));
+assert.throws(()=>analyze(101,12,[]));
+assert.equal(locate(100,50,100,100,10,10),null);
+assert.deepEqual(locate(99,99,100,100,10,10),{r:10,c:10});
+assert.deepEqual(locate(0,0,100,100,10,10),{r:1,c:1});
+const sample=analyze(8,12,[H(1,1,8,12),H(4,5,5,8),H(4,6)]);assert.equal(sample.use.size,13);assert.equal(sample.shared,4);assert.equal(sample.groups.length,2);
+let seed=1234;const rnd=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n};
+for(let trial=0;trial<500;trial++){const R=1+rnd(10),C=1+rnd(10),holes=[];for(let r=1;r<=R;r++)for(let c=1;c<=C;c++)if(rnd(7)<2)holes.push(H(r,c));const a=analyze(R,C,holes),missing=new Set(holes.map(h=>h.r+','+h.c)),expected=new Map();for(let r=1;r<=R;r++)for(let c=1;c<=C;c++){const k=r+','+c;if(missing.has(k))continue;const owners=holes.filter(h=>Math.max(Math.abs(h.r-r),Math.abs(h.c-c))===1).map(h=>h.r+','+h.c);if(owners.length)expected.set(k,owners.sort());}assert.deepEqual([...a.use].map(([k,v])=>[k,[...v].sort()]).sort(),[...expected].sort());for(const d of a.details){const h=holes.find(h=>h.r+','+h.c===d.id);assert.deepEqual([...d.absent].sort(),holes.filter(x=>Math.max(Math.abs(h.r-x.r),Math.abs(h.c-x.c))===1).map(x=>x.r+','+x.c).sort());}const partition=a.groups.flatMap(g=>g.ids).sort();assert.deepEqual(partition,[...missing].sort());const adj=(x,y)=>{const [r,c]=x.split(',').map(Number),[s,t]=y.split(',').map(Number);return Math.max(Math.abs(r-s),Math.abs(c-t))===1||[...expected.values()].some(v=>v.includes(x)&&v.includes(y))};for(const id of missing){const reached=new Set([id]);let change=true;while(change){change=false;for(const j of missing)if(!reached.has(j)&&[...reached].some(k=>adj(j,k))){reached.add(j);change=true;}}assert.deepEqual(a.groups.find(g=>g.ids.includes(id)).ids.slice().sort(),[...reached].sort());}}
+console.log('PASS: 15 fixed cases (sample includes 3 assertions), 500 generated boards with independent neighborhood and connected-component checks');
