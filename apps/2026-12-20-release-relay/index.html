@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReleaseRelay | 予約の発売延期ストレステスト</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#182837;font:16px/1.6 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:24px}header{background:#173a48;color:#fff;border-radius:18px;padding:24px}h1{font-size:clamp(26px,5vw,40px);margin:0}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}section{background:white;border:1px solid #dce2e8;border-radius:14px;padding:20px;margin-top:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:16px}label{display:block;font-weight:650}textarea,input,button{font:inherit}textarea,input{width:100%;border:1px solid #8f9daa;border-radius:8px;padding:10px;background:#fff;color:inherit}textarea{min-height:145px;resize:vertical;font-family:monospace;font-size:14px}button{border:0;border-radius:8px;padding:10px 16px;background:#17685e;color:#fff;cursor:pointer}button.secondary{background:#e6edf0;color:#173a48}button:disabled{opacity:.5;cursor:default}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.muted{color:#4e6371;font-size:14px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}.metric{background:#edf4f3;padding:12px;border-radius:10px}.metric strong{display:block;font-size:24px;overflow-wrap:anywhere}.month{border-top:1px solid #dce2e8;padding:12px 0}.line{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.track{height:12px;background:#e9eef1;border-radius:6px;margin:4px 0;overflow:hidden}.bar{height:100%;background:#4b8593}.worst{background:#b66d3a}.alert{color:#9b3924;font-weight:700}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #d18a37;outline-offset:2px}@media(max-width:480px){main{padding:12px}section,header{padding:15px}.grid{grid-template-columns:1fr}}
+</style><main><header><p>COLLECTOR TOOLS / 01</p><h1>ReleaseRelay</h1><p>予約商品の発売延期で、支払い月と同梱送料がどう変わるか。</p><small>Local only · No account · JPY</small></header>
+<section><h2>1. 予約条件 / Inputs</h2><p class="muted">同じ店・同じ発売月の商品を1発送にまとめる簡易モデル。金額は円、未払い残額だけを入力。氏名・注文番号は不要です。</p><div class="grid"><div><label for="shops">店舗｜月ごとの固定送料</label><textarea id="shops" spellcheck="false"></textarea></div><div><label for="items">商品｜店舗｜発売月｜未払い額｜延期可 0/1</label><textarea id="items" spellcheck="false"></textarea></div></div><label for="budget">毎月の支払い上限（円）</label><input id="budget" type="number" min="0" max="100000000" step="1"><div class="actions"><button id="run">全シナリオを検査</button><button id="reset" class="secondary">サンプルに戻す</button><button id="save" class="secondary" disabled>結果 JSON 保存</button></div><p id="status" role="status" aria-live="polite"></p></section>
+<section id="results" hidden><h2>2. 検査結果 / Results</h2><div id="metrics" class="metrics"></div><p class="muted">青：予定通り、橙：月別の最大支払い額。月別最大値は異なる延期パターンの場合があり、合計してはいけません。</p><div id="months"></div><details><summary>期間総額が最大になる延期パターン</summary><pre id="witness"></pre></details></section>
+<section><h2>3. モデルの限界</h2><p class="muted">各商品は予定月または翌月に入荷する二択。全パターンを同等に列挙するだけで、確率は推定しません。全商品を発売月に精算・発送する仮定です。実際の発売日・送料・同梱可否・税・為替・保管期限は確認しません。</p></section></main>
+<script id="core">
+function parse(shopsText,itemsText,budgetText){
+ const lines=s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>x.split('|').map(y=>y.trim()));
+ const num=s=>{if(!/^\d+$/.test(s)||Number(s)>100000000)throw Error('金額は0〜100,000,000の整数円');return Number(s)};
+ const month=s=>{if(!/^20[2-9]\d-(0[1-9]|1[0-2])$/.test(s))throw Error('発売月は2020〜2099年のYYYY-MM');return Number(s.slice(0,4))*12+Number(s.slice(5))-1};
+ const shops=new Map();for(const a of lines(shopsText)){if(a.length!==2||!a[0]||shops.has(a[0]))throw Error('店舗行の形式または重複を確認');shops.set(a[0],num(a[1]))}
+ const rows=lines(itemsText);if(!shops.size||shops.size>16||!rows.length||rows.length>16)throw Error('店舗・商品とも1〜16件');
+ const names=new Set();const items=rows.map(a=>{if(a.length!==5||!a[0]||names.has(a[0])||!shops.has(a[1])||!['0','1'].includes(a[4]))throw Error('商品行の形式・重複・店舗・延期可を確認');names.add(a[0]);return {name:a[0],shop:a[1],month:month(a[2]),amount:num(a[3]),delay:Number(a[4])}});
+ return {shops,items,budget:num(budgetText.trim())};
+}
+function audit({shops,items,budget}){
+ const start=Math.min(...items.map(x=>x.month)),end=Math.max(...items.map(x=>x.month+x.delay));if(end-start>23)throw Error('想定期間は24か月以内');
+ const size=end-start+1,flex=items.filter(x=>x.delay).length,scenarios=2**flex;
+ const months=Array.from({length:size},(_,i)=>({month:start+i,base:0,max:-1,mask:0}));let baseTotal=0,baseShipping=0,maxTotal=-1,totalMask=0,maxShipping=0,over=0;
+ const describe=mask=>{let k=0;return items.filter(x=>x.delay&&((mask>>k++)&1)).map(x=>x.name)};
+ for(let mask=0;mask<scenarios;mask++){
+  const sums=Array(size).fill(0),groups=Array.from({length:size},()=>new Set());let k=0,shipping=0;
+  for(const x of items){const i=x.month-start+(x.delay?((mask>>k++)&1):0);sums[i]+=x.amount;if(!groups[i].has(x.shop)){groups[i].add(x.shop);sums[i]+=shops.get(x.shop);shipping+=shops.get(x.shop)}}
+  const total=sums.reduce((a,b)=>a+b,0);if(!mask){baseTotal=total;baseShipping=shipping}if(total>maxTotal){maxTotal=total;totalMask=mask}maxShipping=Math.max(maxShipping,shipping);if(sums.some(x=>x>budget))over++;
+  sums.forEach((v,i)=>{const m=months[i];if(!mask)m.base=v;if(v>m.max){m.max=v;m.mask=mask}});
+ }
+ return {scenarios,baseTotal,baseShipping,maxTotal,maxShipping,over,budget,totalDelayed:describe(totalMask),months:months.map(m=>({...m,delayed:describe(m.mask)}))};
+}
+function fmtMonth(n){return Math.floor(n/12)+'-'+String(n%12+1).padStart(2,'0')}
+</script>
+<script>
+const $=id=>document.getElementById(id),yen=n=>n.toLocaleString('ja-JP')+'円';let report=null;
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function invalidate() {report=null;$('save').disabled=true;$('results').hidden=true;$('status').textContent='条件を変更しました。再検査してください。'}
+function run(){invalidate();try{report=audit(parse($('shops').value,$('items').value,$('budget').value));const r=report;$('metrics').replaceChildren();for(const [label,value] of [['予定総額',yen(r.baseTotal)],['最大総額',yen(r.maxTotal)],['最大送料増',yen(r.maxShipping-r.baseShipping)],['予算超過パターン',r.over.toLocaleString()+' / '+r.scenarios.toLocaleString()]]){const m=el('div',undefined,'metric');m.append(el('span',label),el('strong',value));$('metrics').append(m)}
+ $('months').replaceChildren();const scale=Math.max(1,r.budget,...r.months.map(m=>m.max));for(const m of r.months){const box=el('div',undefined,'month'),line=el('div',undefined,'line');line.append(el('strong',fmtMonth(m.month)),el('span',m.max>r.budget?'最大 '+yen(m.max-r.budget)+' 超過':'上限内',m.max>r.budget?'alert':'muted'));box.append(line);for(const [label,v,cls] of [['予定',m.base,'bar'],['最大',m.max,'bar worst']]){box.append(el('div',label+' '+yen(v)));const track=el('div',undefined,'track'),bar=el('div',undefined,cls);bar.style.width=100*v/scale+'%';track.append(bar);box.append(track)}const d=el('details');d.append(el('summary','最大額になる延期例'),el('p',m.delayed.join('、')||'延期なし'));box.append(d);$('months').append(box)}$('witness').textContent=r.totalDelayed.join('\n')||'延期なし';$('results').hidden=false;$('save').disabled=false;$('status').textContent=r.scenarios.toLocaleString()+' 通りの検査完了。';}catch(e){report=null;$('status').textContent='入力エラー：'+e.message}}
+function reset(){$('shops').value='店A|800\n店B|1200';$('items').value='星の模型|店A|2027-01|8000|1\n月の模型|店A|2027-01|12000|1\n雲の模型|店A|2027-02|15000|1\n海の模型|店B|2027-02|5000|0';$('budget').value=25000;run()}
+for(const id of ['shops','items','budget'])$(id).addEventListener('input',invalidate);$('run').onclick=run;$('reset').onclick=reset;$('save').onclick=()=>{if(!report)return;const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));a.download='release-relay.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};reset();
+</script></html>
