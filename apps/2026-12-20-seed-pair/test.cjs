@@ -1,0 +1,1 @@
+const fs=require('node:fs'),vm=require('node:vm');const html=fs.readFileSync(__dirname+'/index.html','utf8');const result=vm.runInNewContext(html.match(/<script id="core">([\s\S]*?)<\/script>/)[1]+'\nselfTest()');console.log(result+' assertions passed');
