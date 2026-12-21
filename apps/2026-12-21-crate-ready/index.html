@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CrateReady — 開梱順序プランナー</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2ef;color:#17372f;font:16px/1.6 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:20px}header{padding:20px 0}h1{font-size:clamp(28px,5vw,46px);margin:0;letter-spacing:-.04em}h2{font-size:20px;margin:0 0 10px}p{margin:8px 0}.eyebrow{font-size:12px;letter-spacing:.16em;font-weight:800;color:#476d60}.panel{background:white;border:1px solid #d1dfd8;border-radius:16px;padding:18px;margin-bottom:14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid>*{min-width:0}label{display:block;font-weight:700}small{color:#486258}textarea{width:100%;min-height:145px;margin-top:8px;border:1px solid #8fa99b;border-radius:8px;padding:10px;font:14px/1.6 ui-monospace,monospace;resize:vertical}button{border:1px solid #24604e;border-radius:9px;background:#24604e;color:white;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer}button.alt{background:white;color:#24604e}button:disabled{opacity:.45;cursor:default}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.stat{background:#eaf3ed;padding:12px;border-radius:10px;overflow-wrap:anywhere}.stat strong{display:block;font-size:clamp(19px,4vw,32px)}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:8px;border-bottom:1px solid #dce5df;text-align:left;overflow-wrap:anywhere}th{background:#f2f6f3}.bar{height:10px;border-radius:5px;background:#e3e9e5;margin:5px 0 12px;overflow:hidden}.bar i{display:block;height:100%;background:#397d65}#error{color:#a02d24;font-weight:700}footer{font-size:13px;color:#486258}button:focus-visible,textarea:focus-visible{outline:3px solid #ba8d37;outline-offset:2px}@media(max-width:600px){main{padding:12px}.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.panel{padding:12px}}@media print{body{background:white}header,.panel.inputs,.actions,footer{display:none}main{max-width:none}.panel{border:0}}
+</style><main><header><div class="eyebrow">FIELD TOOLS / 01</div><h1>CrateReady</h1><p>開梱順序プランナー / Unpacking order planner</p><p>箱を一つずつ開けるとき、必要な道具が早くそろう順序を計算します。</p></header>
+<section class="panel inputs"><h2>01 / 箱と作業を登録</h2><div class="grid"><div><label for="boxes">箱 ID, 開梱分数（最大15箱）</label><small>入力順が現行案。半角カンマ区切り。</small><textarea id="boxes" spellcheck="false"></textarea></div><div><label for="tasks">作業ID, 重要度, 必要箱ID…（最大60作業）</label><small>全必要箱を開けた時点で作業準備完了。</small><textarea id="tasks" spellcheck="false"></textarea></div></div><div class="actions"><button id="run">最適順序を計算 / Optimize</button><button class="alt" id="sample">サンプルに戻す</button></div><div id="error" role="status" aria-live="polite"></div></section>
+<section class="panel" id="result" hidden><h2>02 / 現行案と最適案</h2><div class="stats" id="stats"></div><p><small>評価値＝重要度 × 準備完了までの分数の総和。小さいほど良い。実作業の終了時間ではありません。</small></p><div id="bars"></div><h2>03 / 推奨開梱順序</h2><div class="scroll"><table><thead><tr><th>順</th><th>箱</th><th>累積分</th><th>新たに準備完了</th></tr></thead><tbody id="steps"></tbody></table></div><h2 style="margin-top:20px">04 / 作業別の準備完了時刻</h2><div class="scroll"><table><thead><tr><th>作業</th><th>重要度</th><th>現行 (分)</th><th>最適 (分)</th><th>短縮 (分)</th></tr></thead><tbody id="ready"></tbody></table></div><div class="actions"><button id="save" class="alt">JSON保存</button><button id="print" class="alt">印刷</button></div></section><footer>単一開梱担当・箱は任意順に開けられる・全内容を直ちに使用可能と仮定。物理的な搬入順、安全、設営工数は判定しません。入力は送信・永続保存しません。匿名IDを使用してください。</footer></main>
+<script id="core">
+'use strict';
+const ID=/^[A-Za-z0-9_-]{1,32}$/;
+function parse(boxText,taskText){
+ const lines=s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>x.split(',').map(y=>y.trim()));
+ const b=lines(boxText),t=lines(taskText),seen=new Set(),ts=new Set();
+ const fail=s=>{throw Error(s)};
+ const num=(s,max)=>{if(!/^\d+$/.test(s)||+s<1||+s>max)fail('数値は1〜'+max+'の整数にしてください');return +s};
+ if(!b.length||b.length>15||!t.length||t.length>60)fail('箱1〜15、作業1〜60件にしてください');
+ const boxes=b.map(r=>{if(r.length!==2||!ID.test(r[0])||seen.has(r[0]))fail('箱IDが不正または重複: '+r[0]);seen.add(r[0]);return {id:r[0],minutes:num(r[1],1000)}});
+ const tasks=t.map(r=>{if(r.length<3||!ID.test(r[0])||ts.has(r[0]))fail('作業IDが不正または重複: '+r[0]);ts.add(r[0]);let mask=0;for(const id of r.slice(2)){const i=boxes.findIndex(b=>b.id===id);if(i<0||mask&(1<<i))fail('必要箱が不明または重複: '+id);mask|=1<<i}return {id:r[0],weight:num(r[1],1000),mask}});
+ return {boxes,tasks};
+}
+function evaluate(model,order){let mask=0,time=0,score=0;const ready=Object.create(null),steps=[];for(const i of order){const prev=mask;mask|=1<<i;time+=model.boxes[i].minutes;const added=[];for(const t of model.tasks){if((mask&t.mask)===t.mask&&(prev&t.mask)!==t.mask){ready[t.id]=time;score+=t.weight*time;added.push(t.id)}}steps.push({box:model.boxes[i].id,time,added})}return {order,score,ready,steps,time}}
+function optimize(model){
+ const n=model.boxes.length,N=1<<n,weights=new Float64Array(N),times=new Float64Array(N),dp=new Float64Array(N),last=new Int16Array(N);dp.fill(Infinity);dp[0]=0;last.fill(-1);
+ for(const t of model.tasks)weights[t.mask]+=t.weight;
+ for(let i=0;i<n;i++)for(let s=0;s<N;s++)if(s&(1<<i))weights[s]+=weights[s^(1<<i)];
+ for(let s=1;s<N;s++){const bit=s&-s;times[s]=times[s^bit]+model.boxes[31-Math.clz32(bit)].minutes;for(let i=0;i<n;i++)if(s&(1<<i)){const p=s^(1<<i),v=dp[p]+(weights[s]-weights[p])*times[s];if(v<dp[s]){dp[s]=v;last[s]=i}}}
+ const order=[];for(let s=N-1;s;){const i=last[s];order.push(i);s^=1<<i}order.reverse();return evaluate(model,order);
+}
+</script><script>
+const $=id=>document.getElementById(id);let report=null;
+const samples=['A,5\nB,2\nC,3','Display,3,A,B\nTools,5,C\nSign,1,A'];
+function invalidate(){$('result').hidden=true;$('error').textContent='';report=null}
+function sample(){$('boxes').value=samples[0];$('tasks').value=samples[1];run()}
+function el(tag,txt){const e=document.createElement(tag);e.textContent=txt;return e}
+function row(parent,values){const tr=el('tr','');for(const v of values)tr.append(el('td',String(v)));parent.append(tr)}
+function run(){invalidate();try{const model=parse($('boxes').value,$('tasks').value),base=evaluate(model,model.boxes.map((_,i)=>i)),best=optimize(model);report={model,base,best};$('stats').replaceChildren();for(const [label,value] of [['現行評価値',base.score],['最適評価値',best.score],['削減率',((base.score-best.score)/base.score*100).toFixed(1)+'%']]){const d=el('div',label);d.className='stat';d.append(el('strong',String(value)));$('stats').append(d)}$('bars').replaceChildren();for(const [label,v] of [['現行',base],['最適',best]]){const b=el('div','');b.className='bar';const i=el('i','');i.style.width=(100*v.score/base.score)+'%';b.append(i);$('bars').append(el('small',label+'：'+v.score),b)}$('steps').replaceChildren();best.steps.forEach((s,i)=>row($('steps'),[i+1,s.box,s.time,s.added.join(', ')||'—']));$('ready').replaceChildren();for(const t of model.tasks)row($('ready'),[t.id,t.weight,base.ready[t.id],best.ready[t.id],base.ready[t.id]-best.ready[t.id]]);$('result').hidden=false}catch(e){$('error').textContent=e.message}}
+$('run').onclick=run;$('sample').onclick=sample;for(const id of ['boxes','tasks'])$(id).oninput=invalidate;$('print').onclick=()=>window.print();$('save').onclick=()=>{if(!report)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a','');a.href=u;a.download='crate-ready.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};sample();
+</script></html>
