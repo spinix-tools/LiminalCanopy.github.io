@@ -1,0 +1,9 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(__dirname+'/index.html','utf8').split('<script>')[1].split('const $=')[0];
+const ctx=vm.createContext({});vm.runInContext(source+'\nthis.api={parse,audit,exampleRules,exampleCues}',ctx);const {parse,audit,exampleRules,exampleCues}=ctx.api;
+const plain=x=>JSON.parse(JSON.stringify(x));const rules=parse(exampleRules,true),cues=parse(exampleCues,false);let result=audit(rules,cues);assert.deepEqual(plain(result.map(x=>x.status)),['ok','future','future','ok','ok','wrong','missing','unknown']);
+assert.throws(()=>audit(parse('A|0|10|X|Y\nA|9|20|Y|N',true),cues),/重複/);assert.throws(()=>parse('A|5|5|X',false));assert.throws(()=>parse('A|0|1|X|Z',true));assert.throws(()=>parse('A|-1|1|X',false));assert.throws(()=>parse('A|0|86400001|X',false));
+assert.equal(audit(parse('A|0|10|X|Y\nA|10|20|Y|Y\nA|20|30|X|Y',true),parse('A|11|12|X',false))[0].status,'wrong');
+let seed=42;function rand(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n;}
+for(let k=0;k<400;k++){const rs=[];let p=0;for(let j=0;j<5;j++){p+=rand(3);let e=p+1+rand(5);rs.push({id:'A',s:p,e,names:[['X','Y','Z'][rand(3)]],required:!!rand(2)});p=e;}const s=rand(p+3),e=s+1+rand(10),name=['X','Y','Z',''][rand(4)];const c={id:'A',s,e,name,row:1};const out=audit(rs,[c]);const expected=[];for(let t=s;t<e;t++){const r=rs.find(r=>r.s<=t&&t<r.e);expected.push(!r?'unknown':!name?(r.required?'missing':'ok'):r.names.includes(name)?'ok':rs.some(x=>x.s>=r.e&&x.names.includes(name))&&!rs.some(x=>x.e<=r.s&&x.names.includes(name))?'future':'wrong');}const actual=plain(out.flatMap(x=>Array(x.e-x.s).fill(x.status)));assert.deepEqual(actual,expected);}
+console.log('7 fixed checks + 400 independent millisecond reference cases passed');
