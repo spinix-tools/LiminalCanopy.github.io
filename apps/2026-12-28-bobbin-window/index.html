@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bobbin Window | 下糸交換計画</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f2;color:#20352d;font:15px/1.6 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:24px}header{background:#173e35;color:white;border-radius:16px;padding:24px;margin-bottom:20px}h1{margin:0;font-size:clamp(26px,5vw,42px)}h2{margin:0 0 12px;font-size:20px}p{margin:8px 0}section{background:white;padding:20px;border:1px solid #dbe4dc;border-radius:14px;margin:14px 0}label{display:block;font-weight:600}input,textarea,button{font:inherit}input,textarea{width:100%;border:1px solid #a5b6ac;border-radius:8px;padding:10px;background:#fff;color:inherit}textarea{min-height:172px;resize:vertical;font-family:monospace}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}button{border:1px solid #285a46;background:#285a46;color:white;padding:9px 16px;border-radius:8px;cursor:pointer}button.secondary{background:white;color:#285a46}button:disabled{opacity:.45;cursor:not-allowed}.muted{color:#53665b;font-size:13px}.error{color:#a32924;white-space:pre-wrap}.metric{font-size:25px;font-weight:700}.group{border:1px solid #d8e3da;border-radius:10px;padding:12px;margin-top:8px;overflow-wrap:anywhere}.track{height:12px;background:#e7eee8;border-radius:6px;overflow:hidden;margin:8px 0}.bar{height:100%;background:#438566}.warning{color:#97501d}.pill{font-size:12px;font-weight:bold;color:#285a46}footer{font-size:13px;color:#53665b} @media(max-width:480px){main{padding:12px}section,header{padding:15px}}
+</style><main><header><div class="pill" style="color:#bde3d0">EMBROIDERY / LOCAL PLANNING</div><h1>Bobbin Window</h1><p>下糸が切れる前に、交換を予定済みの停止へ寄せる。</p></header>
+<section><h2>1. 交換条件 / Setup</h2><div class="grid"><label>現在の使用可能残量（cm）<input id="current" type="number" min="0" step="1" value="65"></label><label>新品の使用可能容量（cm）<input id="capacity" type="number" min="1" step="1" value="100"></label></div><p class="muted">予備量はあらかじめ引いてください。全新品は同容量、使いかけの再利用なし。</p><label for="stages">工程（名称,標準消費cm,上限消費cm,直前の停止条件）</label><textarea id="stages" spellcheck="false">A,25,30,F
+B,35,40,X
+C,20,25,F
+D,30,35,N
+E,40,45,F
+F,20,25,X</textarea><p class="muted">F=予定済み停止・追加停止不要 / N=追加停止可 / X=交換禁止。先頭は開始前なのでF固定。1〜200工程。単位は整数cm。交換できない工程はまとめて入力しても可。</p><div class="actions"><button id="run">計画を比較</button><button id="demo" class="secondary">例をリセット</button><button id="save" class="secondary" disabled>JSON保存</button></div><p id="status" role="status" aria-live="polite"></p></section>
+<section id="output" hidden><h2>2. 比較 / Results</h2><div id="results" class="grid"></div></section><footer>計算モデル内の計画支援です。糸消費上限は利用者の推定値であり、実機での糸切れ防止を保証しません。交換可否は機種の取扱説明書に従ってください。データは端末内のみで処理し、外部通信・永続保存は行いません。</footer></main>
+<script id="engine">
+'use strict';
+function parse(current,capacity,raw){
+  const integer=(v,min)=>{if(!/^\d+$/.test(String(v).trim()))throw Error('整数を入力してください');const n=Number(v);if(!Number.isSafeInteger(n)||n<min||n>1000000)throw Error('数値範囲外（最大1,000,000）');return n};
+  current=integer(current,0);capacity=integer(capacity,1);if(current>capacity)throw Error('残量は新品容量以下にしてください');
+  const lines=raw.trim().split(/\r?\n/).filter(s=>s.trim());if(lines.length<1||lines.length>200)throw Error('工程数は1〜200');
+  const stages=lines.map((line,i)=>{const p=line.split(',').map(s=>s.trim());if(p.length!==4||!p[0]||p[0].length>80||!['F','N','X'].includes(p[3]))throw Error(`工程${i+1}: 4項目とF/N/Xを確認してください`);const lo=integer(p[1],0),hi=integer(p[2],0);if(lo>hi)throw Error(`工程${i+1}: 標準が上限を超えています`);return {name:p[0],lo,hi,boundary:p[3]}});if(stages[0].boundary!=='F')throw Error('先頭の停止条件はFにしてください');return {current,capacity,stages};
+}
+function plan(data,key){
+  const {current,capacity,stages}=data,n=stages.length,dp=Array(n+1).fill(null);dp[n]={extra:0,swaps:0,groups:[]};
+  function better(a,b){return !b||a.extra<b.extra||(a.extra===b.extra&&a.swaps<b.swaps)}
+  function segment(i,cap,replaced){let used=0,best=null;for(let j=i+1;j<=n;j++){used+=stages[j-1][key];if(used>cap)break;if(j<n&&stages[j].boundary==='X')continue;const tail=dp[j];if(!tail)continue;const c={extra:tail.extra+(replaced&&stages[i].boundary==='N'?1:0),swaps:tail.swaps+Number(replaced),groups:[{from:i,to:j,capacity:cap,used,remaining:cap-used,replaced,boundary:stages[i].boundary},...tail.groups]};if(better(c,best))best=c}return best}
+  for(let i=n-1;i>=0;i--)if(stages[i].boundary!=='X')dp[i]=segment(i,capacity,true);
+  const keep=segment(0,current,false),fresh=dp[0];return keep&&better(keep,fresh)?keep:(fresh||keep);
+}
+</script><script>
+const $=id=>document.getElementById(id),demo=$('stages').value;let report=null;
+function invalidate(){report=null;$('save').disabled=true;$('output').hidden=true;$('status').textContent='入力を変更しました。再計算してください。';$('status').className='muted'}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function render(label,p,data){const box=el('div');box.append(el('h3',label));if(!p){box.append(el('p','成立する計画なし。交換禁止区間や容量を確認してください。','error'));return box}box.append(el('div',`追加停止 ${p.extra} 回 / 交換 ${p.swaps} 回`,'metric'));for(const g of p.groups){const card=el('div',undefined,'group');card.append(el('div',g.replaced?(g.boundary==='N'?'追加停止で交換':'開始前・既存停止で交換'):'現在の下糸を継続','pill'));card.append(el('strong',`${g.from+1}〜${g.to}: ${data.stages.slice(g.from,g.to).map(s=>s.name).join(' → ')}`));const track=el('div',undefined,'track'),bar=el('div',undefined,'bar');bar.style.width=(g.capacity?100*g.used/g.capacity:0)+'%';track.append(bar);card.append(track,el('div',`使用 ${g.used} / 容量 ${g.capacity} cm · 残り ${g.remaining} cm`,'muted'));box.append(card)}return box}
+function run(){invalidate();try{const data=parse($('current').value,$('capacity').value,$('stages').value),nominal=plan(data,'lo'),conservative=plan(data,'hi');report={data,nominal,conservative};$('results').replaceChildren(render('標準消費',nominal,data),render('上限消費',conservative,data));$('output').hidden=false;$('save').disabled=false;$('status').textContent='計算完了。追加停止数を最小化し、同数なら交換回数を最小化しました。';$('status').className='muted'}catch(e){$('status').textContent=e.message;$('status').className='error'}}
+for(const id of ['current','capacity','stages'])$(id).addEventListener('input',invalidate);$('run').onclick=run;$('demo').onclick=()=>{$('current').value=65;$('capacity').value=100;$('stages').value=demo;run()};$('save').onclick=()=>{if(!report)return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=el('a');a.href=url;a.download='bobbin-window.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};run();
+</script></html>
