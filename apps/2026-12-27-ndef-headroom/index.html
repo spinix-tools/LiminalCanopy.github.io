@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'"><title>NDEF Headroom</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f5;color:#16363a;font:16px/1.55 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:24px 16px 48px}header{background:#143a40;color:#fff;padding:24px;border-radius:16px}h1{margin:4px 0;font-size:clamp(28px,5vw,46px)}h2{font-size:20px;margin:0 0 12px}small,.hint{color:#52666a}header small{color:#bde3dd}section{background:white;border:1px solid #dbe4e4;border-radius:12px;padding:18px;margin-top:16px}textarea,input,select,button{font:inherit}textarea{width:100%;height:175px;resize:vertical;padding:10px;border:1px solid #9bb2b2;border-radius:8px;font:14px/1.6 monospace}label{display:block;font-weight:650;margin:10px 0 5px}input{width:110px;padding:8px}button{background:#21675e;color:white;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}button.secondary{background:#e3eeee;color:#16363a}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e0e9e7;white-space:nowrap}th{background:#edf4f2}.ok{color:#116143}.bad{color:#a43a2d}#summary{font-size:22px;font-weight:750}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6f5;padding:12px;border-radius:8px;font-size:12px}select{max-width:100%;padding:6px}#error{color:#a43a2d}p{margin:8px 0}footer{margin-top:16px;font-size:13px}
+</style><main><header><small>OFFLINE NFC DESIGN LAB / 01</small><h1>NDEF Headroom</h1><p>すべてのタグ案を、発注前にバイト単位で検算。</p><small>Batch NDEF capacity audit · no NFC hardware required</small></header>
+<section><h2>01 / タグ案を入力 · Tag variants</h2><p class="hint">TSV：案ID、U（URL）または T（UTF-8テキスト）、言語（Uは -）、内容。同じIDの行は1つのメッセージになります。最大300行。公開用の架空データで試してください。秘密情報・個人情報は入力しないでください。</p><label for="data">レコード一覧</label><textarea id="data" spellcheck="false"></textarea><label for="reserve">既存TLVなどに残す予備領域 / bytes</label><input id="reserve" type="number" min="0" max="872" step="1" value="0"><div class="actions"><button id="run">一括検算 / Audit</button><button id="sample" class="secondary">サンプルに戻す</button><button id="save" class="secondary" disabled>JSON保存</button></div><p id="error" role="alert"></p></section>
+<section><h2>02 / 容量比較 · Capacity</h2><p id="summary" aria-live="polite">未計算</p><p class="hint">CC初期値 144 / 496 / 872 B を使用（物理ユーザー領域144 / 504 / 888 Bとは異なる）。終端FEを常に含めた保守的判定。残量は予備領域を引いた値。</p><div class="scroll"><table><thead><tr><th>案</th><th>圧縮後 B</th><th>非圧縮 B</th><th>213</th><th>215</th><th>216</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section><h2>03 / バイト内訳 · Inspect</h2><label for="pick">タグ案</label><select id="pick"></select><pre id="detail">検算後に表示</pre><pre id="hex"></pre></section><footer>書込み・読取り・URLアクセスはしません。入力は端末内のみ。URLはASCII http(s)表記の入力値をそのまま符号化（正規化・到達検査なし）。タグの実状態、ロック、メモリ配置、端末による動作は別途確認してください。</footer></main>
+<script>
+function audit(input,reserve){
+  if(!Number.isInteger(reserve)||reserve<0||reserve>872)throw Error("予備領域は0〜872の整数");
+  if(input.length>200000)throw Error("入力が長すぎます");
+  const lines=input.split(/\r?\n/).filter(s=>s.trim());
+  if(!lines.length||lines.length>300)throw Error("1〜300行を入力");
+  const utf=s=>Array.from(encodeURIComponent(s).match(/%[0-9A-F]{2}|./g)||[],x=>x[0]==="%"?parseInt(x.slice(1),16):x.charCodeAt(0));
+  const prefixes=["","http://www.","https://www.","http://","https://"];
+  const groups=new Map();
+  for(const [i,line] of lines.entries()){
+    const [id,type,lang,value,...extra]=line.split("\t");
+    if(extra.length||value===undefined||!/^[A-Za-z0-9_-]{1,40}$/.test(id)||!value||value.length>2000)throw Error("行 "+(i+1)+": ID・種類・言語・内容の4列（タブ区切り）");
+    if(type==="U"){
+      if(lang!=="-"||!/^https?:\/\/[!-~]+$/.test(value))throw Error("行 "+(i+1)+": U は言語 -、ASCIIのhttp(s)文字列");
+    }else if(type==="T"){
+      if(!/^[A-Za-z]{2,3}(-[A-Za-z]{2})?$/.test(lang))throw Error("行 "+(i+1)+": T は ja / en / en-US などの言語");
+    }else throw Error("行 "+(i+1)+": 種類は U または T");
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id).push({type,lang,value});
+  }
+  const capacities=[144,496,872];
+  function encode(records,compress){
+    const bytes=[],detail=[];
+    for(const [i,r] of records.entries()){
+      let p=0,payload;
+      if(r.type==="U"){
+        if(compress)p=prefixes.findIndex((v,j)=>j>0&&r.value.startsWith(v));
+        if(p<0)p=0;
+        payload=[p,...utf(r.value.slice(prefixes[p].length))];
+      }else payload=[r.lang.length,...utf(r.lang),...utf(r.value)];
+      const n=payload.length,sr=n<=255;
+      const record=[1|(i===0?128:0)|(i===records.length-1?64:0)|(sr?16:0),1,...(sr?[n]:[n>>>24,(n>>>16)&255,(n>>>8)&255,n&255]),r.type.charCodeAt(0),...payload];
+      for(const b of record)bytes.push(b);
+      detail.push({type:r.type,prefix:prefixes[p],payload:n,record:record.length,short:sr});
+    }
+    const n=bytes.length;
+    if(n>65534)return {message:n,required:null,detail,hex:null};
+    const tlv=[3,...(n<255?[n]:[255,n>>>8,n&255]),...bytes,254];
+    return {message:n,required:tlv.length,detail,hex:tlv.map(b=>b.toString(16).padStart(2,"0")).join(" ")};
+  }
+  const variants=[];
+  for(const [id,records] of groups){
+    const packed=encode(records,true),plain=encode(records,false);
+    const fits=capacities.map(c=>packed.required!==null&&packed.required+reserve<=c);
+    variants.push({id,packed,plain,fits});
+  }
+  return {reserve,capacities,variants,common:capacities.find((c,i)=>variants.every(v=>v.fits[i]))??null};
+}
+const sample="JP\tU\t-\thttps://www.example.com/exhibit/001\nJP\tT\tja\t展示の詳しい解説はウェブサイトをご覧ください。\nEN\tU\t-\thttps://www.example.com/exhibit/001\nEN\tT\ten\tExplore the exhibition and discover more about the materials, process, and history of this work.";
+const $=id=>document.getElementById(id);
+let result=null;
+function invalidate(){result=null;$("save").disabled=true;$("summary").textContent="未計算 / Not calculated";$("rows").replaceChildren();$("pick").replaceChildren();$("detail").textContent="検算後に表示";$("hex").textContent="";$("error").textContent=""}
+function inspect(){if(!result)return;const v=result.variants[Number($("pick").value)];if(!v)return;$("detail").textContent=v.packed.detail.map((d,i)=>[i+1,d.type,"payload "+d.payload+" B","record "+d.record+" B",d.short?"SR":"long",d.prefix||"-"].join(" | ")).join("\n")+"\nNDEF: "+v.packed.message+" B / TLV+terminator: "+(v.packed.required??"範囲外");$("hex").textContent=v.packed.hex??"TLV長の上限超過"}
+function run(){invalidate();try{if($("reserve").value==="")throw Error("予備領域を入力");result=audit($("data").value,Number($("reserve").value));$("summary").textContent=result.common===null?"共通適合タグなし / No common fit":"全案に適合する最小候補: NTAG"+({144:213,496:215,872:216}[result.common]);result.variants.forEach((v,i)=>{const tr=document.createElement("tr");const values=[v.id,v.packed.required??"超過",v.plain.required??"超過",...result.capacities.map(c=>v.packed.required===null?"超過":c-v.packed.required-result.reserve)];values.forEach((val,j)=>{const td=document.createElement("td");td.textContent=j>=3&&typeof val==="number"?(val>=0?"+":"")+val:String(val);if(j>=3)td.className=v.fits[j-3]?"ok":"bad";tr.append(td)});$("rows").append(tr);const opt=document.createElement("option");opt.value=i;opt.textContent=v.id;$("pick").append(opt)});$("save").disabled=false;inspect()}catch(e){invalidate();$("error").textContent=e.message}}
+$("run").onclick=run;$("sample").onclick=()=>{$("data").value=sample;$("reserve").value=0;run()};$("data").oninput=invalidate;$("reserve").oninput=invalidate;$("pick").onchange=inspect;$("save").onclick=()=>{if(!result)return;const u=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="ndef-headroom.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$("sample").click();
+</script></html>
