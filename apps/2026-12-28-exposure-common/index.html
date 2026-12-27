@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Exposure Common</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ef;color:#20352e;font:16px/1.6 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:24px 16px 48px}header{background:#193e35;color:#fff;padding:24px;border-radius:16px}h1{margin:0;font-size:clamp(28px,6vw,45px);letter-spacing:-1px}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0}section{background:white;border:1px solid #d8dfd8;border-radius:14px;padding:18px;margin-top:16px}label{display:block;font-weight:650}textarea{width:100%;min-height:210px;padding:12px;font:14px/1.5 monospace;border:1px solid #849990;border-radius:8px;resize:vertical}input{width:90px;padding:8px;border:1px solid #849990;border-radius:7px;font:inherit}button{font:inherit;border:1px solid #315d4c;border-radius:8px;padding:9px 14px;background:#315d4c;color:white;cursor:pointer}button.secondary{background:white;color:#315d4c}button:disabled{opacity:.45;cursor:default}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.muted{color:#52665b;font-size:14px}.scroller{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:8px 12px;border-bottom:1px solid #dce4dc;text-align:left;white-space:nowrap}th{background:#edf1ed}.pass{background:#d9efdf;color:#17542e}.fail{background:#f8dcd4;color:#852e22}.unknown{background:#fff0c8;color:#694b00}.missing{color:#68766c}.summary{font-size:24px;font-weight:750;overflow-wrap:anywhere}#error{color:#982d25;white-space:pre-wrap}small{display:block}footer{margin-top:18px;color:#52665b;font-size:13px}@media print{header{background:white;color:black}#input,footer,.actions{display:none}section{break-inside:avoid}body{background:white}.scroller{overflow:visible}table{font-size:10px}td,th{white-space:normal;padding:4px}}
+</style></head><body><main>
+<header><small>SCREEN PRINTING / TEST EVIDENCE</small><h1>Exposure Common</h1><p>異なる製版条件で、実測により共通して合格した露光時間を探す。</p><small>Find shared tested exposure times across screen setups.</small></header>
+<section id="input"><h2>1. 実測データ / Observations</h2><p class="muted">1行に 条件名, 秒, 細部再現, 乳剤保持。P=合格、F=不合格、?=未評価。全条件を対象とし、同じ条件・秒の複数行は反復試験として扱います。</p><label for="data">CSV（ヘッダーなし・引用符なし）</label><textarea id="data" spellcheck="false"></textarea><label for="minimum">必要な両項目合格の反復数 / Minimum passing replicates</label><input id="minimum" type="number" min="1" max="20" step="1" value="1"><div class="actions"><button id="run">共通時間を計算 / Analyze</button><button id="sample" class="secondary">例を読み込む / Sample</button><button id="clear" class="secondary">消去 / Clear</button></div><p id="error" role="alert"></p></section>
+<section aria-live="polite"><h2>2. 判定 / Results</h2><div id="result" class="summary">入力して計算してください。</div><p id="note" class="muted"></p><div class="scroller"><table id="matrix"></table></div><p class="muted">P: 必要数を満たし全記録が両項目合格。F: いずれかに不合格。?: 未評価または反復不足。—: 未測定。未測定を不合格とはみなしません。</p><div class="actions"><button id="save" disabled>JSON保存</button><button id="print" class="secondary" disabled>印刷 / Print</button></div></section>
+<footer>入力した実測点のみを評価します。連続した安全な時間範囲、装置の安全性、実製版の品質は保証しません。機器・乳剤の説明書に従ってください。通信・外部ライブラリ・保存サーバーなし。</footer></main>
+<script id="engine">
+function analyze(raw,min){
+  if(!Number.isInteger(min)||min<1||min>20)throw Error('反復数は1〜20の整数');
+  if(typeof raw!=='string'||raw.length>100000)throw Error('入力が長すぎます');
+  const lines=raw.trim().split(/\r?\n/).map((s,i)=>({s:s.trim(),i:i+1})).filter(x=>x.s);
+  if(!lines.length||lines.length>1000)throw Error('1〜1000行を入力してください');
+  const setups=new Map(), times=new Set();
+  for(const {s,i} of lines){
+    const a=s.split(',').map(x=>x.trim());
+    if(a.length!==4||!a[0]||a[0].length>60||/["\x00-\x1f]/.test(a[0])||!/^\d{1,4}(\.\d{1,3})?$/.test(a[1])||!['P','F','?'].includes(a[2])||!['P','F','?'].includes(a[3]))throw Error(i+'行目: 条件,秒,P/F/?,P/F/? の形式で入力');
+    const t=Math.round(Number(a[1])*1000);if(t<1||t>3600000)throw Error(i+'行目: 秒は0.001〜3600');
+    if(!setups.has(a[0]))setups.set(a[0],new Map());const m=setups.get(a[0]);
+    if(!m.has(t))m.set(t,{pass:0,fail:0,unknown:0});const c=m.get(t);
+    if(a[2]==='F'||a[3]==='F')c.fail++;else if(a[2]==='P'&&a[3]==='P')c.pass++;else c.unknown++;
+    times.add(t);
+  }
+  if(setups.size>30||times.size>100)throw Error('最大30条件・100時点');
+  const names=[...setups.keys()];
+  const rows=[...times].sort((a,b)=>a-b).map(t=>{
+    const cells=names.map(n=>{const c=setups.get(n).get(t);return c?{...c,status:c.fail?'F':c.unknown||c.pass<min?'?':'P'}:{pass:0,fail:0,unknown:0,status:'—'};});
+    const counts={pass:0,fail:0,unknown:0,missing:0};for(const c of cells)counts[{'P':'pass','F':'fail','?':'unknown','—':'missing'}[c.status]]++;
+    return {seconds:t/1000,cells,counts,status:counts.fail?'F':counts.pass===names.length?'P':'?'};
+  });
+  const common=rows.filter(r=>r.status==='P').map(r=>r.seconds),pending=rows.filter(r=>r.status==='?').sort((a,b)=>b.counts.pass-a.counts.pass||a.seconds-b.seconds).map(r=>r.seconds);
+  return {minimum:min,setups:names,rows,common,pending};
+}
+</script><script>
+const $=id=>document.getElementById(id);let current=null;
+const example='Mesh A,60,F,P\nMesh A,80,P,P\nMesh A,80,P,P\nMesh A,100,P,P\nMesh B,60,?,P\nMesh B,80,P,P\nMesh B,80,P,P\nMesh B,100,P,F\nMesh B,120,P,P';
+function reset(){current=null;$('matrix').replaceChildren();$('result').textContent='未計算 / Not analyzed';$('note').textContent='';$('error').textContent='';$('save').disabled=$('print').disabled=true;}
+function addRow(parent,values,head=false){const tr=parent.insertRow();for(const v of values){const cell=document.createElement(head?'th':'td');cell.textContent=typeof v==='object'?v.text:v;if(typeof v==='object')cell.className=v.cls;tr.append(cell);}}
+const classes={'P':'pass','F':'fail','?':'unknown','—':'missing'};
+function render(r){$('result').textContent=r.common.length?'共通合格: '+r.common.join(' / ')+' 秒':'共通合格の実測点なし';$('note').textContent='不合格が未確認で追加試験が必要な時点（合格条件数の多い順）: '+(r.pending.join(' / ')||'なし')+'。合格条件数・未測定・未評価は表で確認。';const table=$('matrix');addRow(table.createTHead(),['秒','全条件',...r.setups],true);const body=table.createTBody();for(const row of r.rows)addRow(body,[row.seconds,{text:row.status+' ('+row.counts.pass+'/'+r.setups.length+')',cls:classes[row.status]},...row.cells.map(c=>({text:c.status+' ['+c.pass+'/'+c.fail+'/'+c.unknown+']',cls:classes[c.status]}))]);$('note').textContent+=' セル内の数値は合格/不合格/未評価の記録数。';$('save').disabled=$('print').disabled=false;}
+function run(){reset();try{current=analyze($('data').value,Number($('minimum').value));render(current);}catch(e){$('error').textContent=e.message;}}
+$('run').onclick=run;$('data').oninput=$('minimum').oninput=reset;$('sample').onclick=()=>{$('data').value=example;$('minimum').value=1;run();};$('clear').onclick=()=>{$('data').value='';reset();};$('print').onclick=()=>window.print();$('save').onclick=()=>{if(!current)return;const url=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='exposure-common.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};$('sample').click();
+</script></body></html>
