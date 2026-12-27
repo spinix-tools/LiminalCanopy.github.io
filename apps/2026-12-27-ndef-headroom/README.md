@@ -14,4 +14,4 @@
 - https://ndeflib.readthedocs.io/en/stable/records/text.html
 - https://nrfconnectdocs.nordicsemi.com/ncs/latest/nrfxlib/nfc/doc/type_2_tag.html
 ## 検証
-JS計算関数を直接実行: 21/21 合格（既知URIバイト列、UTF-8日本語/絵文字、SR/TLV境界、144B境界、予備、複数レコード、共通候補、圧縮、300行、TLV超過、不正入力6件）。この時点でブラウザUI・実機は未検証。既存802項目名、QRBlockLab・GTINRelay・LabelRelayのREADME冒頭を確認。全コード比較は未実施。
+JS計算関数を直接実行: 21/21 合格（既知URIバイト列、UTF-8日本語/絵文字、SR/TLV境界、144B境界、予備、複数レコード、共通候補、圧縮、300行、TLV超過、不正入力6件）。同梱test.jsもNode.jsで再実行し合格。Chromium（HTML直接読み込み）で初期値107/134 B、案選択、予備11 Bで213から215への変更、旧結果無効化、JSON実ダウンロードと内容照合、不正入力、初期化、390px幅、JS例外・外部HTTP要求0を確認。file://は環境ポリシーで拒否。実機・他ブラウザは未検証。既存802項目名、QRBlockLab・GTINRelay・LabelRelayのREADME冒頭を確認。全コード比較は未実施。
