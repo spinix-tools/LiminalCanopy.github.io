@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const x=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],x);
+const {parse,ghosts,solve}=x; const plain=x=>JSON.parse(JSON.stringify(x));let count=0;
+function check(f){f();count++}
+function reference(p,keys,added){const n=p.R+p.C,m=Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>i===j));for(const k of keys){const r=+k[0]-1,c=p.R+ +k[1]-1;m[r][c]=true;if(p.g[r][+k[1]-1]==='u'&&!added.includes(k))m[c][r]=true}for(let k=0;k<n;k++)for(let i=0;i<n;i++)for(let j=0;j<n;j++)m[i][j] ||= m[i][k]&&m[k][j];let out=[];for(let r=0;r<p.R;r++)for(let c=0;c<p.C;c++){const k=''+(r+1)+(c+1);if(m[r][p.R+c]&&!keys.includes(k))out.push(k)}return out}
+const keys=['11','12','21','22'];for(let d=0;d<16;d++)for(let k=1;k<16;k++)check(()=>{const g=keys.map((_,i)=>d>>i&1?'d':'u').join('');const p=parse(g.slice(0,2)+'\n'+g.slice(2),keys.filter((_,i)=>k>>i&1).join(' '));assert.deepEqual(plain(ghosts(p,p.sets[0])),reference(p,p.sets[0],[]))});
+let seed=199;function rand(n){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n}const nine=['11','12','13','21','22','23','31','32','33'];for(let t=0;t<100;t++)check(()=>{const g=nine.map(()=>rand(5)<2?'d':'u').join('');const sets=Array.from({length:1+rand(5)},()=>nine.filter(()=>rand(7)<4).join(' ')||'11');const p=parse(g.slice(0,3)+'\n'+g.slice(3,6)+'\n'+g.slice(6),sets.join('\n'));const res=solve(p);let min=p.candidates.length;for(let mask=0;mask<2**p.candidates.length;mask++){const add=p.candidates.filter((_,i)=>mask>>i&1);if(add.length<min&&p.sets.every(k=>!reference(p,k,add).length))min=add.length}assert.equal(res.added.length,min);assert(p.sets.every(k=>!reference(p,k,res.added).length));assert.deepEqual(plain(res.before),plain(p.sets.map(k=>reference(p,k,[]))))});
+check(()=>assert.deepEqual(plain(solve(parse('uuu\nuuu\nuuu','11 12 21\n22 23 32\n11 22 33')).added),['11','22']));
+check(()=>assert.deepEqual(plain(ghosts(parse('uu\nu.','11 12 21'),['11','12','21'])),['22']));
+for(const [g,s] of [['u','11'],['uu\nu.','22'],['uu\nuu','11 11'],['uu\nuu',''],['uuu\nuu','11'],['uuuu\nuuuu\nuuuu\nuuuu','11 12 13 14 21 22 23 24 31 32 33 34 41']])check(()=>assert.throws(()=>parse(g,s)));
+console.log(count+' tests passed');
