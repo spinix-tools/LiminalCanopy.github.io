@@ -1,0 +1,7 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox']); page=b.new_page(viewport={'width':390,'height':844},accept_downloads=True); errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url));page.set_content(Path(__file__).with_name('index.html').read_text());assert page.locator('#bars').inner_text()=='8';assert '34.91 → 8.73' in page.locator('#jump').inner_text();assert page.evaluate('document.documentElement.scrollWidth <= innerWidth');
+ with page.expect_download() as d:page.locator('#save').click()
+ csv=Path(d.value.path()).read_text();assert csv.splitlines()[1].startswith('0,5,1,4,2,96');assert len(csv.splitlines())==5
+ page.locator('#weight').fill('0');assert not page.locator('#result').is_visible();page.locator('#run').click();assert page.locator('#bars').inner_text()=='10';page.locator('#cues').fill('0\n0.1');page.locator('#run').click();assert 'ありません' in page.locator('#status').inner_text();page.locator('#reset').click();assert page.locator('#bars').inner_text()=='8';assert not errors;assert not [r for r in requests if r.startswith(('http:','https:'))];print('Chromium: sample, CSV, invalidation, weight=0, infeasible, reset, mobile overflow, no JS errors or HTTP requests passed');b.close()
