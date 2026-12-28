@@ -1,0 +1,46 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DIN Lane Budget</title><style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#e7eef2;font:16px/1.55 system-ui,sans-serif}main{max-width:950px;margin:auto;padding:24px 16px}header{border-bottom:1px solid #39505a;margin-bottom:20px}h1{font-size:clamp(28px,5vw,48px);margin:0;color:#83e3c4}h2{font-size:19px}small,p{color:#b4c4ce}section{background:#192630;border:1px solid #354957;border-radius:14px;padding:16px;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px}label{display:block;font-size:14px}input[type=number]{width:100%;padding:9px;border:1px solid #526873;border-radius:7px;background:#101820;color:#fff;font:inherit}button{background:#83e3c4;color:#102820;border:0;border-radius:8px;padding:10px 15px;font:inherit;font-weight:700;cursor:pointer;margin:8px 6px 0 0}button:disabled{opacity:.4;cursor:default}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #354957;white-space:nowrap}.good{color:#83e3c4}.bad{color:#ffb39c}canvas{width:100%;height:180px;background:#101820;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#83e3c4}
+</style><main><header><small>MIDI 1.0 / OFFLINE STUDIO TOOL</small><h1>DIN Lane Budget</h1><p>ハードウェアMIDIの混雑を、演奏前に比較する。 / Plan serial MIDI traffic before playing.</p></header><section><h2>1. 送信条件 / Traffic</h2><div class="grid"><label>テンポ BPM<input id="bpm" type="number" min="30" max="300" value="120"></label><label>同時発音数 / Chord<input id="notes" type="number" min="1" max="32" value="8"></label><label>CCレーン数 / Lanes<input id="lanes" type="number" min="0" max="16" value="12"></label><label>更新 Hz / lane<input id="rate" type="number" min="0" max="100" value="80"></label><label>Note完了上限 ms<input id="noteLimit" type="number" min="0" max="1000" step="0.1" value="12"></label><label>Clock完了上限 ms<input id="clockLimit" type="number" min="0" max="1000" step="0.1" value="3"></label></div><p><label><input id="clock" type="checkbox" checked> MIDI Clock (24 PPQN)</label><label><input id="running" type="checkbox" checked> Running status（同じステータスを省略）</label><label><input id="multi" type="checkbox" checked> CCを別々のチャンネルへ / Separate CC channels</label></p><button id="run">比較・探索 / Analyze</button><button id="save" disabled>CSV保存</button><button id="test">自己テスト</button><p id="message" role="status"></p></section><section><h2>2. 結果 / Comparison</h2><div id="result" class="scroll" aria-live="polite"></div><p>グラフ：採用案の各Note/Clockが送信完了するまでの時間。緑=Note、青=Clock。</p><canvas id="plot" width="800" height="220" role="img" aria-label="Note and clock completion delay"></canvas><p id="recommend"></p></section><section><h2>モデルと限界 / Model</h2><p>四分音符8拍、各拍の先頭で和音ON、半拍でOFF。CCは等間隔、分散案ではレーンごとに位相をずらす。単一DIN出力、31,250 bit/s・10 bit/byte（0.32 ms/byte）。同時刻はClock→Note Off→Note On→CC、以後メッセージ単位FIFO。ClockはRunning statusを解除しない。完了遅延は予定時刻から最終バイト送信終了まで。候補は指定Hz以下の全整数Hz×同期/分散。最高Hzを優先し、同率はNote、Clockの最大遅延順。有限8拍だけのモデルで、受信機・USB・OS・実際の音色や制御曲線・リアルタイム割込みは対象外。CCの音楽的妥当性は別途確認してください。</p><p>ネット送信・MIDI機器アクセス・録音・既存楽曲なし。 / No network, device access or recordings.</p></section></main>
+<script id="core">
+const BYTE=320;
+function traffic(c,rate,spread){
+  const beat=60000000/c.bpm,end=Math.round(8*beat),events=[];
+  const add=(t,type,status)=>events.push({t:Math.round(t),type,status,seq:events.length});
+  for(let b=0;b<8;b++){for(let n=0;n<c.notes;n++){add(b*beat,'on',0x90);add((b+.5)*beat,'off',0x80);}}
+  if(c.clock)for(let i=0;i<192;i++)add(i*beat/24,'clock',0xf8);
+  if(rate>0)for(let l=0;l<c.lanes;l++)for(let k=0;;k++){let t=Math.round((k+(spread?l/c.lanes:0))*1000000/rate);if(t>=end)break;add(t,'cc',0xb0+(c.multi?l:0));}
+  return {end,events};
+}
+function simulate(events,running,end){
+  const order={clock:0,off:1,on:2,cc:3};let finish=0,status=-1,bytes=0,note=0,clock=0,wait=0;
+  const rows=events.slice().sort((a,b)=>a.t-b.t||order[a.type]-order[b.type]||a.seq-b.seq).map(e=>{
+    const size=e.type==='clock'?1:running&&status===e.status?2:3;
+    if(e.type!=='clock')status=e.status;
+    const start=Math.max(finish,e.t);finish=start+size*BYTE;bytes+=size;
+    const delay=finish-e.t;wait=Math.max(wait,start-e.t);
+    if(e.type==='clock')clock=Math.max(clock,delay);if(e.type==='on'||e.type==='off')note=Math.max(note,delay);
+    return {...e,size,start,finish,delay};
+  });return {rows,bytes,note,clock,wait,load:bytes*BYTE/end*100,tail:Math.max(0,finish-end)};
+}
+function assess(c,rate,spread){const {events,end}=traffic(c,rate,spread);const a=simulate(events,c.running,end);return {...a,rate,spread,ok:a.note<=Math.round(c.noteLimit*1000)&&a.clock<=Math.round(c.clockLimit*1000)};}
+function plan(c){const base=assess(c,c.rate,false),offset=assess(c,c.rate,true);let best=null;
+  for(let hz=c.rate;hz>=0;hz--){const good=[assess(c,hz,false),assess(c,hz,true)].filter(a=>a.ok).sort((a,b)=>a.note-b.note||a.clock-b.clock||Number(a.spread)-Number(b.spread));if(good.length){best=good[0];break;}}
+  return {base,offset,best};
+}
+function selfTest(){let n=0;const check=(x,msg)=>{if(!x)throw Error(msg);n++};
+  const e=[{t:0,type:'on',status:144,seq:0},{t:0,type:'clock',status:248,seq:1},{t:100,type:'on',status:144,seq:2}];
+  let a=simulate(e,true,10000);check(a.bytes===6&&a.note===1820&&a.clock===320,'running/clock');check(simulate(e,false,10000).bytes===7,'no running');
+  const c={bpm:120,notes:4,lanes:3,rate:10,clock:true,running:true,multi:true,noteLimit:12,clockLimit:3};check(traffic(c,10,false).events.length===376,'event count');check(traffic(c,10,true).events.length===376,'spread count');check(plan({...c,noteLimit:0}).best===null,'infeasible');
+  for(let i=0;i<120;i++){const x={...c,bpm:60+i,notes:1+i%8,lanes:i%5,rate:i%12,clock:i%2===0,running:i%3===0,multi:i%4===0,noteLimit:2+i%9,clockLimit:1+i%4};const p=plan(x);let max=-1;for(let h=0;h<=x.rate;h++)for(const s of [false,true]){const v=assess(x,h,s);let t=0,b=0,st=-1;for(const r of v.rows){const z=r.type==='clock'?1:x.running&&st===r.status?2:3;if(r.type!=='clock')st=r.status;t=Math.max(t,r.t)+z*320;b+=z;if(t!==r.finish||z!==r.size)throw Error('serial recurrence');}if(b!==v.bytes)throw Error('byte count');if(v.ok)max=h;}check((p.best?p.best.rate:-1)===max,'search '+i);}
+  return n;
+}
+</script><script>
+const $=id=>document.getElementById(id),fields=['bpm','notes','lanes','rate','noteLimit','clockLimit'];let current=null;
+const ms=x=>(x/1000).toFixed(2),mode=a=>a.spread?'分散 / Stagger':'同期 / Sync';
+function config(){const c={};for(const k of fields){const el=$(k),v=el.valueAsNumber;if(!Number.isFinite(v)||!el.checkValidity())throw Error('入力範囲を確認: '+k);c[k]=v;}for(const k of ['clock','running','multi'])c[k]=$(k).checked;return c;}
+function draw(a){const cv=$('plot'),g=cv.getContext('2d'),w=cv.width,h=cv.height;g.clearRect(0,0,w,h);if(!a)return;const rows=a.rows.filter(r=>r.type!=='cc'),end=Math.max(1,...rows.map(r=>r.t)),max=Math.max(1000,a.note,a.clock);g.fillStyle='#b4c4ce';g.font='12px system-ui';g.fillText(ms(max)+' ms',8,16);g.fillText('0',8,h-5);g.strokeStyle='#526873';g.beginPath();g.moveTo(48,12);g.lineTo(48,h-18);g.lineTo(w-10,h-18);g.stroke();for(const r of rows){g.fillStyle=r.type==='clock'?'#75aaff':'#83e3c4';g.fillRect(48+r.t/end*(w-62),h-18-r.delay/max*(h-34),3,3);}}
+function invalidate(){current=null;$('save').disabled=true;$('result').textContent='入力変更済み。再計算してください。';$('recommend').textContent='';$('message').textContent='';draw(null);}
+function run(){invalidate();try{const c=config(),p=plan(c);current=p.best||p.offset;const row=(label,a)=>'<tr><td>'+label+'</td><td>'+a.rate+' / '+mode(a)+'</td><td>'+a.load.toFixed(1)+'%</td><td>'+ms(a.note)+'</td><td>'+ms(a.clock)+'</td><td>'+ms(a.tail)+'</td><td class="'+(a.ok?'good':'bad')+'">'+(a.ok?'適合':'超過')+'</td></tr>';$('result').innerHTML='<table><thead><tr><th>案</th><th>Hz / 位相</th><th>線路負荷</th><th>Note ms</th><th>Clock ms</th><th>末尾残り ms</th><th>判定</th></tr></thead><tbody>'+row('原案',p.base)+row('同Hz分散',p.offset)+(p.best?row('推奨',p.best):'')+'</tbody></table>';$('recommend').textContent=p.best?'推奨: '+p.best.rate+' Hz/レーン、'+mode(p.best)+'。指定上限内の最高整数Hz。':'該当なし。CCを0Hzにしても成立しない条件です。グラフ・CSVは同Hz分散案。';$('save').disabled=false;draw(current);$('message').textContent='計算完了 / Complete';}catch(e){$('message').textContent=e.message;}}
+$('run').onclick=run;for(const id of [...fields,'clock','running','multi'])$(id).addEventListener('input',invalidate);$('test').onclick=()=>{try{$('message').textContent=selfTest()+' checks passed';}catch(e){$('message').textContent='FAIL: '+e.message;}};
+$('save').onclick=()=>{if(!current)return;const csv=['type,status,scheduled_us,bytes,start_us,finish_us,delay_us',...current.rows.map(r=>[r.type,r.status,r.t,r.size,r.start,r.finish,r.delay].join(','))].join('\n');const u=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=u;a.download='din-lane-budget.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};run();
+</script></html>
