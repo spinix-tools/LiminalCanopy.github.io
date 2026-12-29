@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recall Gap | 再開力ラボ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101921;color:#e4efed;font:16px/1.6 system-ui,sans-serif}main{max-width:780px;margin:auto;padding:24px 16px 60px}h1{font-size:clamp(2rem,7vw,3.5rem);margin:0;color:#a8e6cf;line-height:1.2}h2{font-size:1.2rem;margin:0 0 12px}p{margin:8px 0 16px}.eyebrow,small{color:#a3b9bf}section{background:#192831;border:1px solid #344852;border-radius:14px;padding:18px;margin:18px 0}textarea,button{font:inherit}textarea{width:100%;background:#101921;color:inherit;border:1px solid #52717a;border-radius:8px;padding:10px;resize:vertical}button{border:1px solid #52717a;border-radius:9px;background:#253943;color:inherit;padding:10px 15px;cursor:pointer}button:focus-visible,textarea:focus-visible{outline:3px solid #e9c77b;outline-offset:2px}button:disabled{opacity:.4;cursor:default}.primary{background:#a8e6cf;color:#10231d;font-weight:700}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.task{font-size:clamp(1.5rem,6vw,2.5rem);font-weight:700;overflow-wrap:anywhere}.score{flex:1;min-width:95px}progress{width:100%;accent-color:#a8e6cf}table{width:100%;border-collapse:collapse;font-size:.88rem;table-layout:fixed}th,td{padding:8px 3px;border-bottom:1px solid #344852;text-align:center;overflow-wrap:anywhere}th:first-child,td:first-child{text-align:left;width:34%}.bad{color:#ffd08c}.good{color:#a8e6cf}[hidden]{display:none!important}
+</style><main><header><div class="eyebrow">PRACTICE LAB / LOCAL ONLY</div><h1>Recall Gap</h1><p>弾けた直後と、別の箇所を練習した後。再開のしやすさを比較する。</p></header>
+<section><h2>01 / 練習箇所</h2><label for="labels">1行に1箇所（2〜12箇所、重複なし）</label><textarea id="labels" rows="5" maxlength="1000">A：冒頭4小節
+B：跳躍のある箇所
+C：転調直前
+D：終止前</textarea><div class="actions"><button class="primary" id="start">セッション開始</button><button id="reset">中止・初期化</button></div><small>個人名や楽譜は不要です。匿名の区間名だけを入力してください。入力・記録はページ内のメモリにのみ保持します。</small><p id="error" class="bad" role="alert"></p></section>
+<section id="work" hidden><h2>02 / 実演</h2><progress id="progress" value="0" max="1"></progress><p id="count"></p><div class="eyebrow" id="phase"></div><div class="task" id="task"></div><p id="instruction"></p><div class="actions" id="scores"><button class="score" data-score="0">0 / 中断</button><button class="score" data-score="1">1 / 完奏・ミスあり</button><button class="score primary" data-score="2">2 / 完奏・ミスなし</button></div><small>同じテンポ・同じ区間・同じ採点基準で演奏してください。練習量は自分で調整します。</small></section>
+<section id="report" hidden><h2>03 / 比較結果</h2><p id="summary" aria-live="polite"></p><table><thead><tr><th>箇所</th><th>初回</th><th>直後</th><th>再開</th><th>差<br>再−直</th><th>秒*</th></tr></thead><tbody id="rows"></tbody></table><p><small>* 直後の採点から再開の採点までの実経過秒数（再開演奏時間を含む）。各再開前に他の箇所を最低1回演奏します。科学的な記憶測定ではありません。</small></p><button id="export" disabled>結果JSONを保存</button></section>
+</main><script>
+'use strict';
+function plan(names, random=Math.random){
+ if(names.length<2||names.length>12||new Set(names).size!==names.length||names.some(n=>!n.trim()||n.length>80))throw Error('2〜12個の異なる箇所名（各80文字以内）を入力してください。');
+ const order=names.map((_,i)=>i);for(let i=order.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
+ return [...order.flatMap(i=>[{i,p:'initial'},{i,p:'warm'}]),...order.map(i=>({i,p:'return'}))];
+}
+function record(s,score,now){if(!Number.isInteger(score)||score<0||score>2||s.pos>=s.steps.length)throw Error('無効な採点');const {i,p}=s.steps[s.pos];s.data[i][p]={score,at:now};s.pos++;}
+function comparison(d){return d.warm&&d.return?{delta:d.return.score-d.warm.score,seconds:Math.max(0,Math.round((d.return.at-d.warm.at)/1000))}:null;}
+const $=id=>document.getElementById(id);let s=null;
+function render(){const active=s&&s.pos<s.steps.length;$('work').hidden=!active;$('report').hidden=!s;$('start').disabled=!!s;$('labels').disabled=!!s;if(!s)return;
+ if(active){const {i,p}=s.steps[s.pos];$('progress').max=s.steps.length;$('progress').value=s.pos;$('count').textContent=`${s.pos+1} / ${s.steps.length}`;$('task').textContent=s.names[i];$('phase').textContent={initial:'初回 / FIRST',warm:'練習直後 / WARM',return:'再開 / RETURN'}[p];$('instruction').textContent={initial:'この箇所を予行なしで1回演奏し、結果を採点。',warm:'この箇所を必要なだけ練習してから、1回通して採点。',return:'練習し直さずに、この箇所を1回演奏して採点。'}[p];}
+ $('rows').replaceChildren();let n=0,drop=0;for(let i=0;i<s.names.length;i++){const d=s.data[i],c=comparison(d),tr=document.createElement('tr');if(c){n++;if(c.delta<0)drop++;}for(const [j,v] of [s.names[i],d.initial?.score??'–',d.warm?.score??'–',d.return?.score??'–',c?(c.delta>0?'+':'')+c.delta:'–',c?.seconds??'–'].entries()){const td=document.createElement('td');td.textContent=v;if(j===4&&c)td.className=c.delta<0?'bad':'good';tr.append(td);}$('rows').append(tr);}
+ $('summary').textContent=`再開の採点済み ${n}/${s.names.length} 箇所・直後より低下 ${drop} 箇所${active?'':' / 完了'}`;$('export').disabled=!!active;
+}
+$('start').onclick=()=>{try{const names=$('labels').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),steps=plan(names);s={names,steps,pos:0,data:names.map(()=>({}))};$('error').textContent='';render();}catch(e){$('error').textContent=e.message;}};
+$('scores').onclick=e=>{const b=e.target.closest('button[data-score]');if(!b||!s||s.pos>=s.steps.length)return;record(s,Number(b.dataset.score),Date.now());render();};
+$('reset').onclick=()=>{if(s&&!confirm('現在のセッションを破棄しますか？'))return;s=null;$('error').textContent='';render();};
+$('export').onclick=()=>{if(!s||s.pos!==s.steps.length)return;const data={version:1,names:s.names,order:s.steps,results:s.data.map(d=>({initial:d.initial.score,warm:d.warm.score,return:d.return.score,...comparison(d)}))};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='recall-gap.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+</script></html>
