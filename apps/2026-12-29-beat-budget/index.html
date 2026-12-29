@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Beat Budget | うなりの時間設計</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101923;color:#e9f1f4;font:16px/1.6 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:24px 16px 48px}h1{font-size:clamp(36px,7vw,62px);line-height:1;margin:12px 0;color:#9ee8cf;letter-spacing:-.04em}h2{font-size:18px;margin:0 0 12px}.eyebrow{font-size:12px;letter-spacing:.16em;color:#9ee8cf}p{margin:8px 0 16px}.muted,small{color:#acbdc8}section{background:#192633;border:1px solid #344755;border-radius:16px;padding:18px;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px}label{display:block;font-size:13px;color:#c5d8df}input,select,button{font:inherit;color:inherit;background:#0f1c27;border:1px solid #526b79;border-radius:8px;padding:9px 11px;max-width:100%}input,select{width:100%;margin-top:5px}button{cursor:pointer}button.primary{background:#9ee8cf;color:#142b28;border-color:#9ee8cf;font-weight:700}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #f4bf6b;outline-offset:3px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}.tile{background:#101c27;border:1px solid #344755;padding:14px;border-radius:12px}.tile h3{margin:0;font-size:18px}.big{font-size:32px;color:#9ee8cf;font-weight:700;font-variant-numeric:tabular-nums}.bar{height:9px;background:#344755;border-radius:8px;overflow:hidden;margin:12px 0}.fill{height:100%;background:#9ee8cf}.warn{color:#ffca87}.good{color:#9ee8cf}dl{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin:8px 0;font-size:13px}dt,dd{margin:0}dd{text-align:right;font-variant-numeric:tabular-nums}#status{min-height:1.7em;margin:8px 0 0}footer{font-size:12px;color:#acbdc8} @media(max-width:400px){main{padding:16px 10px}section{padding:13px}}
+</style>
+<main><div class="eyebrow">ACOUSTIC PRACTICE / LOCAL LAB</div><h1>Beat Budget</h1><p>同じセント差でも、音域が変わればうなりの速さは変わる。<br><span class="muted">Plan a listening window for harmonic beats.</span></p>
+<section><h2>01 / 練習条件・Setup</h2><div class="grid">
+<label>基準音 / Root<select id="root"></select></label>
+<label>基準 A4 (Hz)<input id="ref" type="number" min="415" max="466" step="0.1" value="440"></label>
+<label>純正音程 / Interval<select id="interval"><option value="4/3">完全4度 / P4 · 4:3</option><option value="3/2">完全5度 / P5 · 3:2</option><option value="5/4" selected>長3度 / M3 · 5:4</option><option value="6/5">短3度 / m3 · 6:5</option><option value="2/1">オクターブ / Octave · 2:1</option><option value="1/1">ユニゾン / Unison · 1:1</option></select></label>
+<label>上声の純正比からの偏差 (¢)<input id="cents" type="number" min="-50" max="50" step="any" value="1"></label>
+<label>発音時間 / Duration (s)<input id="duration" type="number" min="0.25" max="12" step="0.25" value="2"></label>
+<label>目標うなり周期数 / Cycles<input id="cycles" type="number" min="1" max="8" step="1" value="2"></label>
+</div><div class="actions"><button id="et">平均律の偏差 / 12-TET</button><button id="pure">純正 / Pure</button><button id="reset">初期値 / Reset</button></div><p id="error" class="warn" role="alert"></p></section>
+<section><h2>02 / 音域別の比較・Register comparison</h2><p class="muted">最初に一致する倍音の周波数差を計算。バーは指定時間での周期数を目標周期数に対して表示します。</p><div id="results" class="results"></div><div class="actions"><button id="export">CSV 書き出し / Export</button></div></section>
+<section><h2>03 / 試聴・Listen</h2><div class="grid"><label>音域 / Register<select id="register"><option value="0">基準 / Base</option><option value="1">+1 octave</option><option value="2">+2 octaves</option></select></label><label>音色 / Signal<select id="signal"><option value="partials">一致倍音のペア / Partial pair</option><option value="full">倍音を含む2音 / Harmonic dyad</option></select></label><label>音量 / Volume<input id="volume" type="range" min="0" max="0.16" step="0.01" value="0.06"></label></div><div class="actions"><button class="primary" id="play">▶ 再生 / Play</button><button id="stop" disabled>■ 停止 / Stop</button></div><p id="status" aria-live="polite" class="muted">音量を低くして再生してください。</p><small>合成音のみ使用。周期数は聴覚上の識別閾値ではありません。純正時は対象倍音の周波数差が0です。</small></section>
+<footer>Offline · No microphone · No uploads · No external libraries. 他の倍音対、音量差、マスキング、楽器の非整数倍音、実際の聴覚能力は未評価。</footer></main>
+<script id="core">
+const BeatBudget=(()=>{
+const names=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+const intervals={'1/1':0,'4/3':5,'3/2':7,'5/4':4,'6/5':3,'2/1':12};
+const note=n=>names[n%12]+(Math.floor(n/12)-1);
+const hz=(n,a=440)=>a*2**((n-69)/12);
+const etOffset=key=>{const [p,q]=key.split('/').map(Number);return intervals[key]*100-1200*Math.log2(p/q)};
+function calculate({root,ref,interval,cents,duration,cycles}){
+if(!Number.isInteger(root)||root<36||root>59||!Number.isFinite(ref)||ref<415||ref>466||!Object.hasOwn(intervals,interval)||!Number.isFinite(cents)||Math.abs(cents)>50||!Number.isFinite(duration)||duration<.25||duration>12||!Number.isInteger(cycles)||cycles<1||cycles>8)throw Error('入力範囲を確認してください / Check input ranges.');
+const [p,q]=interval.split('/').map(Number);
+return [0,1,2].map(i=>{const midi=root+12*i,low=hz(midi,ref),high=low*p/q*2**(cents/1200),a=p*low,b=q*high,beat=Math.abs(a*Math.expm1(Math.LN2*cents/1200));return {midi,note:note(midi),low,high,a,b,beat,count:beat*duration,required:beat===0?Infinity:cycles/beat,enough:beat*duration>=cycles}});
+}
+function tones(row,mode){if(mode==='partials')return [[row.a,.5],[row.b,.5]];const weights=Array.from({length:8},(_,i)=>1/(i+1)),sum=2*weights.reduce((a,b)=>a+b,0);return [row.low,row.high].flatMap(f=>weights.map((w,i)=>[f*(i+1),w/sum]));}
+function csv(rows){return ['note,root_hz,upper_hz,partial_a_hz,partial_b_hz,beat_hz,cycles_in_window,required_seconds,meets_goal',...rows.map(r=>[r.note,r.low,r.high,r.a,r.b,r.beat,r.count,Number.isFinite(r.required)?r.required:'',r.enough].join(','))].join('\n');}
+return {note,hz,etOffset,calculate,tones,csv};})();
+</script>
+<script>
+const $=id=>document.getElementById(id), B=BeatBudget;let rows=[],cfg,ctx,active=null,token=0;
+for(let n=36;n<=59;n++)$('root').add(new Option(B.note(n),n));
+const fields=['root','ref','interval','cents','duration','cycles'];
+function read(){return Object.fromEntries(fields.map(k=>[k,k==='interval'?$(k).value:$(k).valueAsNumber===undefined?Number($(k).value):$(k).valueAsNumber]));}
+function stop(){token++;if(active){const a=active;active=null;const t=ctx.currentTime;a.g.gain.cancelScheduledValues(t);a.g.gain.setTargetAtTime(0,t,.008);for(const o of a.os){try{o.stop(t+.04)}catch{}}} $('stop').disabled=true;$('play').disabled=!rows.length;$('status').textContent='停止 / Stopped';}
+function render(){stop();try{cfg=read();rows=B.calculate(cfg);$('error').textContent='';$('results').innerHTML=rows.map(r=>`<article class="tile"><h3>${r.note} <small>${r.low.toFixed(2)} Hz</small></h3><div class="big">${r.beat.toFixed(3)} <small>Hz</small></div><div class="bar"><div class="fill" style="width:${Math.min(100,r.count/cfg.cycles*100)}%"></div></div><div class="${r.enough?'good':'warn'}">${r.beat===0?'対象倍音のうなりなし':r.enough?'目標周期数に到達':'目標周期数に未到達'}</div><dl><dt>指定時間内の周期数</dt><dd>${r.count.toFixed(2)}</dd><dt>目標までの秒数</dt><dd>${Number.isFinite(r.required)?r.required.toFixed(3):'—'}</dd><dt>下声の対象倍音</dt><dd>${r.a.toFixed(2)} Hz</dd><dt>上声の対象倍音</dt><dd>${r.b.toFixed(2)} Hz</dd></dl></article>`).join('');$('play').disabled=$('export').disabled=false;}catch(e){rows=[];$('results').textContent='';$('error').textContent=e.message;$('play').disabled=$('export').disabled=true;}}
+function reset(){Object.assign($('root'),{value:'48'});$('ref').value=440;$('interval').value='5/4';$('cents').value=1;$('duration').value=2;$('cycles').value=2;$('register').value=0;$('signal').value='partials';$('volume').value=.06;render();}
+for(const k of fields)$(k).addEventListener('input',render);
+$('et').onclick=()=>{$('cents').value=B.etOffset($('interval').value);render()};$('pure').onclick=()=>{$('cents').value=0;render()};$('reset').onclick=reset;
+for(const k of ['register','signal','volume'])$(k).addEventListener('input',stop);
+$('stop').onclick=stop;$('play').onclick=async()=>{stop();const id=token;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error('Web Audio unavailable');ctx=ctx||new C();await ctx.resume();if(id!==token)return;const row=rows[Number($('register').value)],t=ctx.currentTime+.03,end=t+cfg.duration,g=ctx.createGain(),v=Number($('volume').value);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.025);g.gain.setValueAtTime(v,end-.025);g.gain.linearRampToValueAtTime(0,end);g.connect(ctx.destination);const os=B.tones(row,$('signal').value).map(([f,w])=>{const o=ctx.createOscillator(),a=ctx.createGain();o.frequency.value=f;a.gain.value=w;o.connect(a);a.connect(g);o.start(t);o.stop(end+.01);return o;});active={g,os};$('play').disabled=true;$('stop').disabled=false;$('status').textContent='再生中 / Playing '+row.note;let remain=os.length;for(const o of os)o.onended=()=>{if(--remain===0){g.disconnect();if(id===token){active=null;$('play').disabled=false;$('stop').disabled=true;$('status').textContent='完了 / Finished';}}};}catch(e){if(id===token){stop();$('status').textContent='再生できません / '+e.message;}}};
+$('export').onclick=()=>{const url=URL.createObjectURL(new Blob([B.csv(rows)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='beat-budget.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+reset();
+</script></html>
