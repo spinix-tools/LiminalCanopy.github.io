@@ -1,0 +1,8 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+import json
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox']);page=b.new_page(viewport={'width':390,'height':844},accept_downloads=True);errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url) if r.url.startswith('http') else None);page.set_content(Path(__file__).with_name('index.html').read_text());assert page.locator('#metrics').inner_text().find('2 / 6')>=0;assert page.evaluate('document.documentElement.scrollWidth <= innerWidth');page.click('#perfect');assert '0 / 6' in page.locator('#metrics').inner_text();page.click('#reset');
+ with page.expect_download() as d:page.click('#save')
+ assert json.loads(Path(d.value.path()).read_text())['ambiguous']==2
+ page.fill('#target','0,0');assert page.locator('#results').is_hidden();page.click('#run');assert '範囲' in page.locator('#status').inner_text();page.click('#reset');page.click('#start');page.wait_for_function("!document.getElementById('pad').disabled");page.wait_for_timeout(1200);page.keyboard.press('Space');page.wait_for_timeout(2900);assert '1 タップ' in page.locator('#live').inner_text();assert page.locator('#results').is_visible();page.click('#start');page.wait_for_function("!document.getElementById('pad').disabled");page.click('#stop');assert page.locator('#pad').is_disabled();assert not errors and not requests,(errors,requests);b.close();print('browser passed: 390px, example, JSON, invalidation, validation, live tap and stop, zero external HTTP/JS errors')
