@@ -1,0 +1,7 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+p=Path(__file__).with_name('index.html')
+with sync_playwright() as w:
+ b=w.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox']); page=b.new_page(viewport={'width':390,'height':844},accept_downloads=True); errors=[]; req=[]; page.on('pageerror',lambda e:errors.append(str(e))); page.on('request',lambda r:req.append(r.url)); page.set_content(p.read_text()); assert '最短 3 切替' in page.locator('#result').inner_text(); assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'); page.locator('#depth').fill('2'); assert page.locator('#save').is_disabled(); page.locator('#solve').click(); assert '経路なし' in page.locator('#result').inner_text(); page.locator('#reset').click(); page.locator('#play').click(); page.wait_for_timeout(300); assert page.locator('#stop').is_enabled(); page.locator('#stop').click(); page.locator('#edges button').first.click(); page.wait_for_timeout(300); assert page.locator('#stop').is_enabled(); page.locator('#stop').click();
+ with page.expect_download() as d: page.locator('#save').click()
+ assert '135,1' in Path(d.value.path()).read_text(); assert not errors,errors; assert not [x for x in req if x.startswith('http')]; print('Chromium: initial route, no route, invalidation, reset, playback/stop, edge playback, CSV, mobile width, no JS errors/HTTP passed');b.close()
