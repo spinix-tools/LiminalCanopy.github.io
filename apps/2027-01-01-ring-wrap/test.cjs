@@ -1,0 +1,6 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const code=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1];
+const context=vm.createContext({DataView,ArrayBuffer,Float64Array,Uint8Array,Math,Number,Error});vm.runInContext(code,context);
+const {fold,parseWav,encodeWav,gainFor}=context;let seed=12345;const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+for(let t=0;t<500;t++){let len=1+Math.floor(rand()*100),n=1+Math.floor(rand()*len),c=1+t%2,ch=Array.from({length:c},()=>Float64Array.from({length:len},()=>rand()*2-1)),r=fold(ch,n);for(let j=0;j<c;j++)for(let i=0;i<n;i++){let ref=0;for(let k=i;k<len;k+=n)ref+=ch[j][k];assert.ok(Math.abs(ref-r.wet[j][i])<1e-12);assert.ok(Math.abs(r.wet[j][i]-r.dry[j][i]-r.tail[j][i])<1e-12)}assert.equal(r.passes,Math.ceil(len/n));let g=gainFor(r.wetPeak,true),v=parseWav(encodeWav(r.wet,16000,g));assert.equal(v.rate,16000);for(let j=0;j<c;j++)for(let i=0;i<n;i++)assert.ok(Math.abs(v.channels[j][i]-g*r.wet[j][i])<=1/65536+1e-12)}
+assert.throws(()=>fold([new Float64Array(3)],0));assert.throws(()=>fold([new Float64Array(3)],4));assert.throws(()=>parseWav(new ArrayBuffer(12)));assert.equal(gainFor(0,true),1);assert.equal(gainFor(3,false),1);console.log('500 random reference/PCM round trips + 5 boundary checks passed');
