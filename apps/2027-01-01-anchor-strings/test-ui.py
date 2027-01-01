@@ -1,0 +1,7 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+p=Path(__file__).with_name('index.html')
+with sync_playwright() as w:
+ b=w.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox']); page=b.new_page(viewport={'width':390,'height':844},accept_downloads=True); errors=[]; requests=[]; page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url));page.set_content(p.read_text());assert '最大 4 本' in page.locator('#status').inner_text();assert page.locator('#shapes .shape').count()==4;page.select_option('#choices','1');page.click('#play');page.wait_for_timeout(300);assert '再生できません' not in page.locator('#status').inner_text();assert page.evaluate('ctx && active.length > 0');page.click('#stop');assert page.evaluate('active.length===0')
+ with page.expect_download() as d: page.click('#save')
+ assert 'Anchors:' in Path(d.value.path()).read_text();page.fill('#progression','wrong');assert page.locator('#result').is_hidden();page.click('#solve');assert '未対応' in page.locator('#status').inner_text();page.fill('#progression','D Gadd9 Bm7 D');page.click('#solve');assert page.evaluate('document.documentElement.scrollWidth <= innerWidth');assert not errors,errors;assert not requests,requests;b.close();print('Chromium UI pass: initial result, selector, audio start/stop, TAB download, invalidation/error, 390px layout, no page errors or requests')
