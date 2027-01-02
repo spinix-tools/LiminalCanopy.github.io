@@ -1,0 +1,7 @@
+const fs=require('fs'),assert=require('node:assert/strict'),vm=require('vm');
+const script=fs.readFileSync(__dirname+'/index.html','utf8').split('<script>')[1].split('</script>')[0];
+const {parse,solve}=vm.runInNewContext(script+'\n;({parse,solve})');
+let s=12345;const rand=n=>((s=(Math.imul(s,1664525)+1013904223)>>>0)%n);
+for(let k=0;k<300;k++){const clips=Array.from({length:1+rand(8)},()=>{const len=1+rand(16);return {len,phase:rand(len),weight:1+rand(10),hard:rand(4)===0}}),d=rand(80),g=1+rand(8),o=rand(g),a=solve(clips,d,g,o);let ref=[];for(let t=0;t<=d;t++){if(t<o||(t-o)%g)continue;const cut=clips.filter(c=>!Number.isInteger((c.phase+t)/c.len));if(cut.some(c=>c.hard))continue;ref.push({t,cost:cut.reduce((v,c)=>v+c.weight,0),cut:cut.length})}const front=ref.filter(x=>!ref.some(y=>y.t<=x.t&&y.cost<=x.cost&&(y.t<x.t||y.cost<x.cost)));assert.equal(JSON.stringify(a.all.map(({t,cost,cut})=>({t,cost,cut}))),JSON.stringify(ref));assert.equal(JSON.stringify(a.front.map(({t,cost,cut})=>({t,cost,cut}))),JSON.stringify(front));assert.equal(a.strict,ref.find(x=>x.cut===0)?.t??null)}
+for(const bad of ['', 'x,4,4,1,0','x,4,0,0,0','x,4,0,1,2','x,4,,1,0'])assert.throws(()=>parse(bad));
+const r=solve(parse('Drums,4,2,3,0\nBass,6,4,5,0\nKeys,8,2,8,0\nTexture,3,1,1,0'),16,2,0);assert.equal(r.strict,14);assert.equal(r.all.length,9);assert.equal(r.front.length,4);console.log('300 reference comparisons + 5 invalid inputs + sample passed');
