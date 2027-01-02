@@ -1,0 +1,13 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import json
+with sync_playwright() as p:
+    b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--autoplay-policy=no-user-gesture-required']); page=b.new_page(viewport={'width':390,'height':844},accept_downloads=True); errors=[]; requests=[]
+    page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url) if r.url.startswith(('http:','https:')) else None)
+    page.set_content(Path(__file__).with_name('index.html').read_text());assert page.locator('.cell').count()==8;assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    page.fill('#bpm','161');page.click('#start');assert '整数' in page.locator('#status').inner_text();page.fill('#bpm','160');page.click('#preview');page.wait_for_function("document.getElementById('status').textContent.startsWith('カウント')");page.click('#stop');assert '中止' in page.locator('#status').inner_text()
+    page.click('#start');page.wait_for_function("document.getElementById('status').textContent.startsWith('カウント')");page.wait_for_function("document.getElementById('status').textContent.startsWith('拍 1 ')");page.keyboard.down('Space');page.wait_for_timeout(100);page.keyboard.up('Space');page.wait_for_function("document.getElementById('status').textContent==='計測完了'",timeout=10000);assert '計測完了' in page.locator('#status').inner_text();assert '欠落 5' in page.locator('#stats').inner_text();assert page.locator('#rows tr').count()==6
+    page.click('#b');assert page.locator('.cell i').first.evaluate('(e)=>e.style.width')=='75%';page.click('#start');page.wait_for_function("document.getElementById('status').textContent.startsWith('カウント')");page.wait_for_function("document.getElementById('status').textContent.startsWith('拍 1 ')");pad=page.locator('#pad').bounding_box();page.mouse.move(pad['x']+pad['width']/2,pad['y']+pad['height']/2);page.mouse.down();page.wait_for_timeout(200);page.mouse.up();page.wait_for_function("document.getElementById('status').textContent==='計測完了'",timeout=10000);assert page.locator('#rows tr').count()==12
+    with page.expect_download() as dl:page.click('#save')
+    data=json.loads(Path(dl.value.path()).read_text());assert set(data)=={'A','B'};assert len(data['A']['events'])==len(data['B']['events'])==1
+    page.click('#reset');assert page.locator('#stats').inner_text()=='未実施';assert page.locator('#save').is_disabled();assert not errors and not requests,(errors,requests);b.close();print('Chromium: input, preview stop, keyboard and pointer full runs, A/B, JSON, reset, mobile width, no errors/HTTP passed')
