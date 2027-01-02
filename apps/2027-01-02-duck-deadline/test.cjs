@@ -1,0 +1,8 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');const mod={exports:{}};vm.runInNewContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script id="core">([\s\S]*?)<\/script>/)[1],{module:mod});const {envelope,solve,csvText}=mod.exports;
+let seed=3;const rand=n=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%n);let count=0;
+// Independent relaxation: propagate lower bounds along both directions until convergence.
+for(let z=0;z<300;z++){const n=20+rand(41),a=(1+rand(24))/2,r=(1+rand(24))/2,ks=Array.from({length:1+rand(8)},()=>({s:rand(n),l:1+rand(n),d:rand(37)}));const w=Array(n).fill(0);for(const k of ks)for(let i=0;i<k.l;i++)w[(k.s+i)%n]=Math.max(w[(k.s+i)%n],k.d);for(let pass=0;pass<n;pass++)for(let i=0;i<n;i++){w[i]=Math.max(w[i],w[(i+1)%n]-a,w[(i+n-1)%n]-r);}const v=envelope(n,ks,a,r).values;for(let i=0;i<n;i++)assert.ok(Math.abs(w[i]-v[i])<1e-9);count++;}
+const s=solve(2000,3,1,'0,100,12\n500,60,6\n1000,100,12\n1500,60,6','220,100,2\n660,100,2\n1220,100,2\n1660,100,2');assert.ok(s.checks.every(c=>c.ok));assert.ok(s.meanU>s.meanO);assert.equal(csvText(s).trim().split('\n').length,201);count++;
+const conflict=solve(200,1,1,'190,20,12','0,10,1');assert.equal(conflict.checks[0].ok,false);assert.equal(conflict.optimal.values[0],12);count++;
+for(const args of [[199,1,1,'0,10,1',''],[200,0,1,'0,10,1',''],[200,1,1,'0,11,1',''],[200,1,1,'200,10,1',''],[200,1,1,'0,10,',''],[200,1,1,'',''],[200,1,1,'0,10,1','0,10,37']]){assert.throws(()=>solve(...args));count++;}
+console.log(`${count} cases PASS; sample mean uniform=${s.meanU}, optimal=${s.meanO}, reduction=${100*(1-s.meanO/s.meanU)}%, protection=${s.checks.map(c=>`${c.u}/${c.o}`).join(',')}`);
